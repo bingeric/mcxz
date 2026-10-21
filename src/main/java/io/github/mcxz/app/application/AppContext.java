@@ -1,0 +1,152 @@
+package io.github.mcxz.app.application;
+
+import io.github.mcxz.app.download.DownloadEngine;
+import io.github.mcxz.app.download.HttpClients;
+import io.github.mcxz.app.download.HttpFetcher;
+import io.github.mcxz.app.loader.LoaderMetaSource;
+import io.github.mcxz.app.loader.LoaderRegistry;
+import io.github.mcxz.app.loader.MetadataFetcher;
+import io.github.mcxz.app.loader.fabric.FabricLoaderProvider;
+import io.github.mcxz.app.loader.quilt.QuiltLoaderProvider;
+import io.github.mcxz.app.loader.vanilla.VanillaLoaderProvider;
+import io.github.mcxz.app.logging.AppLogger;
+import io.github.mcxz.app.logging.RedactingLogger;
+import io.github.mcxz.app.metadata.MetadataService;
+import io.github.mcxz.app.runtime.ProcessRunner;
+import io.github.mcxz.app.source.DefaultSourceResolver;
+import io.github.mcxz.app.source.SourceResolver;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Wires the layers together.
+ *
+ * <p>This is the only place that knows which concrete implementation of each
+ * interface to use. Everything else takes its collaborators as constructor
+ * arguments, which is what makes the whole application testable with substitutes.
+ *
+ * <p>The composition root is deliberately hand-written rather than reflection
+ * based: there are about a dozen objects, and being able to read the wiring in one
+ * screen is worth more than the ceremony a container would save.
+ */
+public final class AppContext {
+
+    /** The user agent sent with every request. Launchers do the same. */
+    public static final String USER_AGENT = "MCXZ/" + version();
+
+    private final AppLogger logger;
+    private final SourceResolver resolver;
+    private final MetadataService metadata;
+    private final LoaderRegistry loaders;
+    private final AppService service;
+
+    private AppContext(
+            AppLogger logger,
+            SourceResolver resolver,
+            MetadataService metadata,
+            LoaderRegistry loaders,
+            AppService service) {
+        this.logger = logger;
+        this.resolver = resolver;
+        this.metadata = metadata;
+        this.loaders = loaders;
+        this.service = service;
+    }
+
+    /**
+     * Builds the default application context.
+     *
+     * @param mirrorEnabled whether to prefer the mirror for verified routes
+     * @param logSink receives every formatted log line
+     */
+    public static AppContext create(boolean mirrorEnabled, java.util.function.Consumer<String> logSink) {
+        List<java.util.function.Consumer<String>> sinks = new ArrayList<>();
+        if (logSink != null) {
+            sinks.add(logSink);
+        }
+        AppLogger logger = RedactingLogger.create(AppLogger.Level.INFO, List.of(), sinks);
+
+        SourceResolver resolver = mirrorEnabled
+                ? DefaultSourceResolver.withMirror()
+                : DefaultSourceResolver.officialOnly();
+
+        HttpFetcher fetcher = HttpFetcher.create(USER_AGENT);
+        MetadataService metadata = new MetadataService(resolver, fetcher, logger);
+        MetadataFetcher metadataFetcher = MetadataFetcher.of(fetcher);
+
+        LoaderRegistry loaders = new LoaderRegistry();
+        loaders.register(new VanillaLoaderProvider());
+        LoaderMetaSource fabricMeta = metaSource(resolver, "fabric/meta", "v2/versions/loader");
+        loaders.register(new FabricLoaderProvider(metadataFetcher, fabricMeta));
+        LoaderMetaSource quiltMeta = metaSource(resolver, "quilt/meta", "v3/versions/loader");
+        loaders.register(new QuiltLoaderProvider(metadataFetcher, quiltMeta));
+
+        InstallPlanner planner = new InstallPlanner();
+        DownloadEngine engine = DownloadEngine.create(resolver, logger, 8, USER_AGENT);
+        ProcessRunner processRunner = new ProcessRunner(logger);
+        Installer installer = new Installer(engine, processRunner, logger);
+
+        AppService service = new AppService(metadata, loaders, planner, installer, logger);
+        logger.info("MCXZ 启动，下载源：" + (mirrorEnabled ? "官方 + 已校验镜像" : "仅官方"));
+        return new AppContext(logger, resolver, metadata, loaders, service);
+    }
+
+    /**
+     * Builds the metadata source for a loader.
+     *
+     * <p>The provider only receives a list of candidate roots; the decision of
+     * which mirrors exist lives in the source layer. That is what stops mirror
+     * knowledge from leaking into loader code.
+     */
+    private static LoaderMetaSource metaSource(
+            SourceResolver resolver, String group, String prefix) {
+        return relativePath -> {
+            List<URI> endpoints = new ArrayList<>();
+            for (io.github.mcxz.app.domain.DownloadSource source
+                    : resolver.sourcesFor(io.github.mcxz.app.domain.ResourceKind.LOADER_METADATA)) {
+                resolver.resolve(
+                                io.github.mcxz.app.domain.ResourceKind.LOADER_METADATA,
+                                source,
+                                new SourceResolver.ResourceRequest(group, relativePath, ""))
+                        .ifPresent(endpoints::add);
+            }
+            if (endpoints.isEmpty()) {
+                // No source claimed that path; the provider will report a clean
+                // metadata error rather than a null pointer.
+                return List.of();
+            }
+            return List.copyOf(endpoints);
+        };
+    }
+
+    public AppService service() {
+        return service;
+    }
+
+    public AppLogger logger() {
+        return logger;
+    }
+
+    public SourceResolver resolver() {
+        return resolver;
+    }
+
+    public MetadataService metadata() {
+        return metadata;
+    }
+
+    public LoaderRegistry loaders() {
+        return loaders;
+    }
+
+    /** Maximum concurrent downloads, for the settings UI. */
+    public static int defaultConcurrency() {
+        return 8;
+    }
+
+    private static String version() {
+        String version = AppContext.class.getPackage().getImplementationVersion();
+        return version == null || version.isBlank() ? "dev" : version;
+    }
+}

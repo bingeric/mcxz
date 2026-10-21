@@ -1,0 +1,35 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.ipr
+*.iws
+.settings/
+.classpath
+.project
+bin/
+out/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Bootstrap helper (not part of the product)
+.bootstrap/
+
+# Local test output / scratch game directories
+.test-game/
+.local/
+*.log
+
+# Packaging output
+dist/
+jpackage-out/
+*.jar.tmp

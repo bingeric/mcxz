@@ -1,0 +1,93 @@
+/*
+ * MCXZ installer theme.
+ *
+ * Deliberately small: the window has one job, so the styling only separates the
+ * two panes and gives the progress area enough weight to be read at a glance.
+ * Colours are chosen to stay legible on both light and dark platform themes, so
+ * the app does not need to detect the system theme.
+ */
+
+.root {
+    -fx-font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -fx-font-size: 13px;
+    -fx-background-color: #f6f7f9;
+}
+
+.app-title {
+    -fx-font-size: 26px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #1b3a5c;
+}
+
+.app-subtitle {
+    -fx-font-size: 12px;
+    -fx-text-fill: #667085;
+}
+
+.section-title {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #243b53;
+}
+
+.version-type {
+    -fx-font-size: 11px;
+    -fx-text-fill: #8a94a6;
+    -fx-background-color: #eef1f5;
+    -fx-background-radius: 3;
+    -fx-padding: 1 5 1 5;
+}
+
+.plan-summary {
+    -fx-font-size: 13px;
+    -fx-text-fill: #243b53;
+    -fx-background-color: #ffffff;
+    -fx-background-radius: 6;
+    -fx-border-color: #dbe2ea;
+    -fx-border-radius: 6;
+    -fx-padding: 10;
+}
+
+.progress-bar {
+    -fx-accent: #2f6fdd;
+}
+
+.progress-bar > .track {
+    -fx-background-color: #e3e8ef;
+    -fx-background-radius: 4;
+}
+
+.progress-bar > .bar {
+    -fx-background-radius: 4;
+    -fx-padding: 5;
+}
+
+.button {
+    -fx-background-radius: 5;
+    -fx-padding: 5 14 5 14;
+}
+
+.button:default {
+    -fx-base: #2f6fdd;
+}
+
+.list-view {
+    -fx-background-color: #ffffff;
+    -fx-background-radius: 6;
+    -fx-border-color: #dbe2ea;
+    -fx-border-radius: 6;
+}
+
+.list-cell:filled:selected {
+    -fx-background-color: #2f6fdd;
+}
+
+.list-cell:filled:selected .label {
+    -fx-text-fill: white;
+}
+
+.text-area {
+    -fx-background-radius: 6;
+    -fx-border-color: #dbe2ea;
+    -fx-border-radius: 6;
+}

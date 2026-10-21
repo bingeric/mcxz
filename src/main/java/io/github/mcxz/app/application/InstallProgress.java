@@ -1,0 +1,190 @@
+package io.github.mcxz.app.application;
+
+import io.github.mcxz.app.domain.AppError;
+import io.github.mcxz.app.domain.DownloadTask;
+import io.github.mcxz.app.domain.TaskState;
+import java.util.Collection;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The aggregate progress of one install, as shown in the UI.
+ *
+ * <p>A single install is not one task: it is a plan with hundreds of small
+ * downloads plus a handful of post-processing steps. The UI needs one number to
+ * draw a bar, so this type folds the per-file tasks into a byte-weighted total.
+ *
+ * <p>Bytes are used as the weight rather than file counts because a plan is
+ * dominated by a few large files (the client jar, the asset objects) and file
+ * counts would freeze the bar for minutes and then jump.
+ *
+ * <p>Instances are immutable snapshots published through an
+ * {@link AtomicReference}; the UI polls {@code latest()} from the FX thread.
+ */
+public record InstallProgress(
+        Phase phase,
+        long bytesDone,
+        long bytesTotal,
+        int filesDone,
+        int filesTotal,
+        String currentFile,
+        String currentStep,
+        AppError error) {
+
+    /** What the installer is doing right now. */
+    public enum Phase {
+        /** Nothing has started yet. */
+        IDLE("准备中"),
+        /** Fetching version metadata and building the plan. */
+        PLANNING("解析版本信息"),
+        /** Downloading files. */
+        DOWNLOADING("下载文件"),
+        /** Running loader post-processing steps. */
+        POST_PROCESSING("安装加载器"),
+        /** Checking the result before declaring success. */
+        VERIFYING("校验安装结果"),
+        /** Everything finished successfully. */
+        DONE("安装完成"),
+        /** Stopped by the user. */
+        CANCELLED("已取消"),
+        /** Stopped by an error. */
+        FAILED("安装失败");
+
+        private final String label;
+
+        Phase(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
+
+        public boolean isTerminal() {
+            return this == DONE || this == CANCELLED || this == FAILED;
+        }
+    }
+
+    public InstallProgress {
+        Objects.requireNonNull(phase, "phase");
+        if (bytesDone < 0 || bytesTotal < 0) {
+            throw new IllegalArgumentException("byte counters must be >= 0");
+        }
+        if (filesDone < 0 || filesTotal < 0) {
+            throw new IllegalArgumentException("file counters must be >= 0");
+        }
+        currentFile = currentFile == null ? "" : currentFile;
+        currentStep = currentStep == null ? "" : currentStep;
+    }
+
+    public static InstallProgress idle() {
+        return new InstallProgress(Phase.IDLE, 0, 0, 0, 0, "", "", null);
+    }
+
+    /** Fraction complete in {@code [0,1]}; 0 when the total is not known yet. */
+    public double fraction() {
+        if (bytesTotal <= 0) {
+            // Before the plan is built there is nothing to weigh, so fall back to
+            // file counts; a determinate bar is still better than a spinner once
+            // the first files start completing.
+            if (filesTotal <= 0) {
+                return 0.0;
+            }
+            return Math.min(1.0, (double) filesDone / (double) filesTotal);
+        }
+        return Math.max(0.0, Math.min(1.0, (double) bytesDone / (double) bytesTotal));
+    }
+
+    /** A short human-readable line such as {@code "下载文件 37%  1.2 GB / 3.4 GB"}. */
+    public String summaryLine() {
+        if (phase.isTerminal() && phase != Phase.DONE) {
+            return phase.label();
+        }
+        StringBuilder text = new StringBuilder(phase.label());
+        if (bytesTotal > 0) {
+            text.append(' ')
+                    .append(Math.round(fraction() * 100))
+                    .append("%  ")
+                    .append(formatBytes(bytesDone))
+                    .append(" / ")
+                    .append(formatBytes(bytesTotal));
+        } else if (filesTotal > 0) {
+            text.append(' ').append(filesDone).append(" / ").append(filesTotal).append(" 个文件");
+        }
+        return text.toString();
+    }
+
+    /** Formats a byte count with a binary-prefix unit, e.g. {@code "1.2 GB"}. */
+    public static String formatBytes(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        String[] units = {"KB", "MB", "GB", "TB"};
+        double value = bytes / 1024.0;
+        int unit = 0;
+        while (value >= 1024.0 && unit < units.length - 1) {
+            value /= 1024.0;
+            unit++;
+        }
+        return String.format(Locale.ROOT, "%.1f %s", value, units[unit]);
+    }
+
+    public InstallProgress withPhase(Phase newPhase) {
+        return new InstallProgress(newPhase, bytesDone, bytesTotal, filesDone, filesTotal,
+                currentFile, currentStep, error);
+    }
+
+    public InstallProgress withCurrentFile(String file) {
+        return new InstallProgress(phase, bytesDone, bytesTotal, filesDone, filesTotal,
+                file, currentStep, error);
+    }
+
+    public InstallProgress withCurrentStep(String step) {
+        return new InstallProgress(phase, bytesDone, bytesTotal, filesDone, filesTotal,
+                currentFile, step, error);
+    }
+
+    public InstallProgress withError(AppError failure) {
+        return new InstallProgress(Phase.FAILED, bytesDone, bytesTotal, filesDone, filesTotal,
+                currentFile, currentStep, failure);
+    }
+
+    /**
+     * Recomputes the byte and file counters from the live download tasks.
+     *
+     * <p>A task whose total is unknown contributes its bytes to the numerator but
+     * nothing to the denominator; that keeps the fraction monotone instead of
+     * letting it jump backwards when a size-unknown file finishes.
+     */
+    InstallProgress withTasks(Collection<DownloadTask> tasks) {
+        long done = 0;
+        long total = 0;
+        int finished = 0;
+        int counted = 0;
+        for (DownloadTask task : tasks) {
+            counted++;
+            var snapshot = task.snapshot();
+            long taskTotal = snapshot.bytesTotal();
+            long taskDone = snapshot.bytesDone();
+            if (taskTotal > 0) {
+                total += taskTotal;
+                // A terminal task counts as fully transferred even if the last
+                // progress callback was dropped: otherwise a completed download
+                // would leave the bar permanently short of 100%.
+                done += task.state() == TaskState.SUCCEEDED ? taskTotal : taskDone;
+            } else {
+                done += taskDone;
+            }
+            if (task.isTerminal()) {
+                finished++;
+            }
+        }
+        // Never let rounding produce 100% while files are still running.
+        if (total > 0 && done > total && finished < counted) {
+            done = total;
+        }
+        return new InstallProgress(phase, done, total, finished, counted,
+                currentFile, currentStep, error);
+    }
+}

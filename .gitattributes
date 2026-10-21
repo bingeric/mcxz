@@ -1,0 +1,20 @@
+# Normalise line endings so a checkout on any platform produces identical files.
+# Java sources use LF everywhere; Windows batch files must stay CRLF because
+# cmd.exe mis-parses a bare LF in some constructs.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary artefacts must never be line-ending converted.
+*.jar binary
+*.png binary
+*.ico binary
+*.icns binary
+*.zip binary
+*.gz binary
+*.lzma binary
+
+# The Gradle wrapper jar is a checked-in binary and must not be touched.
+gradle/wrapper/gradle-wrapper.jar binary

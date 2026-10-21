@@ -1,0 +1,89 @@
+package io.github.mcxz.app.loader;
+
+import io.github.mcxz.app.domain.InstallPlan;
+import io.github.mcxz.app.domain.LoaderId;
+import io.github.mcxz.app.domain.ManagedFile;
+import java.util.List;
+
+/**
+ * The contract every mod loader implements.
+ *
+ * <p>A provider answers two questions: <em>which loader versions exist for this
+ * Minecraft version</em>, and <em>which files and steps turn a vanilla install
+ * into a loader install</em>. It must not perform downloads itself and must not
+ * know about mirrors — it returns URLs, and the source layer decides how to
+ * resolve them.
+ *
+ * <p>Implementations are constructed once and must be safe to call from several
+ * threads; in practice they are stateless beyond a shared HTTP client.
+ *
+ * <p>Adding a loader means adding a package under {@code app.loader} that
+ * implements this interface and registering it in {@link LoaderRegistry}. No
+ * other layer changes.
+ */
+public interface LoaderProvider {
+
+    /** Which loader this provider handles. */
+    LoaderId loaderId();
+
+    /**
+     * Lists selectable loader versions that can be installed on top of
+     * {@code minecraftVersion}, most preferred first.
+     *
+     * @param minecraftVersion the base game version, e.g. {@code "26.3"}
+     * @return possibly empty when the loader has no build for that game version;
+     *     never {@code null}
+     * @throws java.io.IOException on network or parse failure
+     */
+    List<LoaderVersion> listVersions(String minecraftVersion) throws java.io.IOException;
+
+    /**
+     * Produces the extra files and post-download steps needed to install this
+     * loader on top of an existing vanilla plan.
+     *
+     * <p>The returned additions are merged into the vanilla plan by the
+     * application layer; the provider must not write anything to disk.
+     *
+     * @param minecraftVersion the base game version
+     * @param loaderVersion the loader version chosen by the user
+     * @return files to add and steps to run afterwards, in order
+     * @throws java.io.IOException on network or parse failure
+     * @throws UnsupportedVersionException if this loader/loader-version does not
+     *     support that Minecraft version
+     */
+    LoaderAddition prepare(String minecraftVersion, String loaderVersion) throws java.io.IOException;
+
+    /**
+     * The version id that will appear under {@code versions/}.
+     *
+     * <p>Loaders disagree on this convention, which is why it is part of the
+     * contract rather than computed centrally.
+     */
+    String resultingVersionId(String minecraftVersion, String loaderVersion);
+
+    /**
+     * What a provider contributes to an install.
+     *
+     * @param files files that must exist in the game directory
+     * @param steps steps to run after those files are downloaded
+     * @param requiredJavaMajor minimum Java feature release needed to run the
+     *     loader, or 0 when the vanilla requirement applies
+     */
+    record LoaderAddition(
+            List<ManagedFile> files,
+            List<InstallPlan.InstallStep> steps,
+            int requiredJavaMajor) {
+
+        public LoaderAddition {
+            files = files == null ? List.of() : List.copyOf(files);
+            steps = steps == null ? List.of() : List.copyOf(steps);
+            if (requiredJavaMajor < 0) {
+                throw new IllegalArgumentException("requiredJavaMajor must be >= 0");
+            }
+        }
+
+        public static LoaderAddition empty() {
+            return new LoaderAddition(List.of(), List.of(), 0);
+        }
+    }
+}

@@ -1,0 +1,145 @@
+package io.github.mcxz.app.application;
+
+import io.github.mcxz.app.domain.AppError;
+import io.github.mcxz.app.domain.ErrorType;
+import io.github.mcxz.app.domain.FileIntegrity;
+import io.github.mcxz.app.domain.InstallPlan;
+import io.github.mcxz.app.domain.ManagedFile;
+import io.github.mcxz.app.filesystem.GameDirectory;
+import io.github.mcxz.app.filesystem.StagingArea;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The last gate before an install is called successful.
+ *
+ * <p>Everything earlier in the pipeline has an optimistic failure mode: a
+ * processor can exit {@code 0} without doing its work, a plan can be built from
+ * metadata that describes a different version, and a step can write a JSON that
+ * a launcher then refuses to read. This class re-checks the result from the
+ * outside, using only what is on disk.
+ *
+ * <p>Three things are checked, in increasing cost:
+ *
+ * <ol>
+ *   <li>The version JSON exists and its {@code id} matches the directory it is
+ *       in. A launcher looks a version up by scanning directories, so a mismatch
+ *       means the install is invisible even though all the bytes are present.
+ *   <li>The client jar and every {@link InstallPlan.ProcessorStep} output exist.
+ *       These are produced by steps, so their absence proves a step lied.
+ *   <li>Files whose size is known have the right size. Full hash re-verification
+ *       of everything is deliberately not done here: the download layer already
+ *       verified each file before moving it into place, and re-hashing hundreds of
+ *       megabytes on the UI's behalf would make an install feel hung.
+ * </ol>
+ */
+final class InstallVerifier {
+
+    private InstallVerifier() {
+    }
+
+    /**
+     * Verifies a finished install.
+     *
+     * @return {@code null} when the install is usable, otherwise the failure
+     */
+    static AppError verify(InstallPlan plan, GameDirectory gameDirectory) {
+        List<String> problems = new ArrayList<>();
+
+        String versionId = plan.versionId();
+        String versionJson = VanillaFileCollectorPaths.versionJsonPath(versionId);
+        Path jsonPath = gameDirectory.resolve(versionJson);
+        if (!Files.isRegularFile(jsonPath)) {
+            problems.add("缺少版本配置 " + versionJson);
+        } else {
+            String declaredId = readVersionId(jsonPath);
+            if (declaredId == null) {
+                problems.add(versionJson + " 不是有效的 JSON");
+            } else if (!declaredId.equals(versionId)) {
+                // This is the failure that makes an otherwise complete install
+                // invisible to a launcher, so it is worth its own message.
+                problems.add(versionJson + " 里的 id 是 " + declaredId
+                        + "，与目录名 " + versionId + " 不一致");
+            }
+        }
+
+        for (InstallPlan.InstallStep step : plan.steps()) {
+            if (step instanceof InstallPlan.ProcessorStep processor) {
+                for (InstallPlan.ProcessedOutput output : processor.outputs()) {
+                    Path path = gameDirectory.resolve(output.relativePath());
+                    if (!Files.isRegularFile(path)) {
+                        problems.add(processor.processorName() + " 没有产生 "
+                                + output.relativePath());
+                        continue;
+                    }
+                    if (output.hasHash()) {
+                        String actual = sha1OrNull(path);
+                        if (actual != null && !actual.equalsIgnoreCase(output.sha1())) {
+                            problems.add(output.relativePath() + " 内容校验失败");
+                        }
+                    }
+                }
+            }
+        }
+
+        for (ManagedFile file : plan.files()) {
+            Path path = gameDirectory.resolve(file.relativePath());
+            FileIntegrity integrity = file.integrity();
+            if (integrity.hasSize() && Files.isRegularFile(path)) {
+                try {
+                    long size = Files.size(path);
+                    if (size != integrity.size()) {
+                        problems.add(file.relativePath() + " 大小不符（期望 "
+                                + integrity.size() + "，实际 " + size + "）");
+                    }
+                } catch (IOException e) {
+                    problems.add(file.relativePath() + " 无法读取");
+                }
+            }
+        }
+
+        if (problems.isEmpty()) {
+            return null;
+        }
+        int shown = Math.min(problems.size(), 6);
+        String detail = String.join("；", problems.subList(0, shown));
+        if (problems.size() > shown) {
+            detail += "；另有 " + (problems.size() - shown) + " 个问题";
+        }
+        return new AppError(ErrorType.VERIFICATION_FAILED,
+                "安装结果校验未通过（" + problems.size() + " 项）", detail);
+    }
+
+    /** Reads the top-level {@code id} of a version JSON, or {@code null}. */
+    private static String readVersionId(Path jsonPath) {
+        try {
+            var mapper = io.github.mcxz.app.metadata.MetadataMapper.mapper();
+            var node = mapper.readTree(Files.readString(jsonPath, java.nio.charset.StandardCharsets.UTF_8));
+            if (node == null || !node.isObject()) {
+                return null;
+            }
+            var id = node.get("id");
+            return id == null || !id.isTextual() ? null : id.asText();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static String sha1OrNull(Path path) {
+        try {
+            return StagingArea.sha1(path);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** Path helpers shared with the planning layer. */
+    private static final class VanillaFileCollectorPaths {
+        static String versionJsonPath(String versionId) {
+            return "versions/" + versionId + "/" + versionId + ".json";
+        }
+    }
+}

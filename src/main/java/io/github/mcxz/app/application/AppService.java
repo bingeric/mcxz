@@ -1,0 +1,281 @@
+package io.github.mcxz.app.application;
+
+import io.github.mcxz.app.domain.AppError;
+import io.github.mcxz.app.domain.ErrorType;
+import io.github.mcxz.app.domain.InstallPlan;
+import io.github.mcxz.app.domain.LoaderId;
+import io.github.mcxz.app.domain.MinecraftVersion;
+import io.github.mcxz.app.domain.VersionType;
+import io.github.mcxz.app.loader.LoaderProvider;
+import io.github.mcxz.app.loader.LoaderRegistry;
+import io.github.mcxz.app.loader.LoaderVersion;
+import io.github.mcxz.app.loader.UnsupportedVersionException;
+import io.github.mcxz.app.metadata.AssetIndexFile;
+import io.github.mcxz.app.metadata.MetadataService;
+import io.github.mcxz.app.metadata.VersionJson;
+import io.github.mcxz.app.metadata.VersionManifest;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * The use cases the UI is allowed to call.
+ *
+ * <p>This is the seam between the GUI and everything else. The UI asks questions
+ * ("which versions exist?", "what would installing this do?") and issues one
+ * command ("install it"). It never reaches into the metadata, download or loader
+ * layers directly, which is what keeps the HTTP client, the mirror rules and the
+ * loader quirks out of the JavaFX code.
+ *
+ * <p>Every method here is safe to call from a background thread. The UI wraps
+ * them in a {@link java.util.concurrent.ExecutorService}; nothing here touches
+ * JavaFX.
+ */
+public final class AppService {
+
+    private final MetadataService metadata;
+    private final LoaderRegistry loaders;
+    private final InstallPlanner planner;
+    private final Installer installer;
+    private final io.github.mcxz.app.logging.AppLogger logger;
+
+    public AppService(
+            MetadataService metadata,
+            LoaderRegistry loaders,
+            InstallPlanner planner,
+            Installer installer,
+            io.github.mcxz.app.logging.AppLogger logger) {
+        this.metadata = Objects.requireNonNull(metadata, "metadata");
+        this.loaders = Objects.requireNonNull(loaders, "loaders");
+        this.planner = Objects.requireNonNull(planner, "planner");
+        this.installer = Objects.requireNonNull(installer, "installer");
+        this.logger = Objects.requireNonNull(logger, "logger");
+    }
+
+    /**
+     * Lists Minecraft versions.
+     *
+     * @param includeSnapshots whether snapshots and old builds are included
+     * @param preferMirror whether to try the mirror first
+     * @return the versions, newest first
+     * @throws MetadataService.MetadataFetchException when the manifest is unreachable
+     */
+    public List<MinecraftVersion> listMinecraftVersions(
+            boolean includeSnapshots, boolean preferMirror)
+            throws MetadataService.MetadataFetchException {
+        VersionManifest manifest = metadata.loadManifest(preferMirror);
+        List<MinecraftVersion> result = new ArrayList<>();
+        for (MinecraftVersion version : manifest.versions()) {
+            if (includeSnapshots || version.type() == VersionType.RELEASE) {
+                result.add(version);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * Lists loader versions that can be installed on a Minecraft version.
+     *
+     * <p>A loader with no builds for that game version is not an error: it
+     * returns an empty list, which the UI shows as "不可用".
+     *
+     * @param loader the loader; {@link LoaderId#VANILLA} yields an empty list
+     * @throws AppServiceException when the loader's metadata cannot be reached
+     */
+    public List<LoaderVersion> listLoaderVersions(LoaderId loader, String minecraftVersion)
+            throws AppServiceException {
+        Objects.requireNonNull(loader, "loader");
+        Objects.requireNonNull(minecraftVersion, "minecraftVersion");
+        if (!loader.isModLoader()) {
+            return List.of();
+        }
+        LoaderProvider provider = loaders.find(loader).orElseThrow(() ->
+                new AppServiceException(new AppError(
+                        ErrorType.NOT_FOUND,
+                        "该加载器暂不支持",
+                        loader.id() + " is not registered")));
+        try {
+            return provider.listVersions(minecraftVersion);
+        } catch (IOException e) {
+            throw new AppServiceException(loaderError(loader, e));
+        }
+    }
+
+    /**
+     * Builds an install plan without touching the target directory.
+     *
+     * <p>This is what the confirm dialog shows: the user sees the version id, the
+     * number of files and the download size before anything is written.
+     *
+     * @param gameDirectory absolute target directory
+     * @param minecraftVersion the base game version
+     * @param loader the loader, or {@link LoaderId#VANILLA}
+     * @param loaderVersion the loader version, empty for vanilla
+     * @param preferMirror whether to prefer the mirror
+     * @throws AppServiceException on metadata failure or an unsupported combination
+     */
+    public InstallPlanner.Planned plan(
+            Path gameDirectory,
+            String minecraftVersion,
+            LoaderId loader,
+            String loaderVersion,
+            boolean preferMirror)
+            throws AppServiceException {
+
+        Objects.requireNonNull(gameDirectory, "gameDirectory");
+        Objects.requireNonNull(minecraftVersion, "minecraftVersion");
+        Objects.requireNonNull(loader, "loader");
+
+        try {
+            MinecraftVersion version = findVersion(minecraftVersion, preferMirror);
+            VersionJson versionJson = metadata.loadVersionJson(version, preferMirror);
+            AssetIndexFile assetIndex = null;
+            if (versionJson.assetIndex() != null && versionJson.assetIndex().hasUrl()) {
+                assetIndex = metadata.loadAssetIndex(versionJson.assetIndex(), preferMirror);
+            } else {
+                logger.warn("版本 " + minecraftVersion + " 没有资源索引，游戏内音效资源可能缺失");
+            }
+
+            LoaderProvider provider = null;
+            LoaderProvider.LoaderAddition addition = null;
+            if (loader.isModLoader()) {
+                provider = loaders.find(loader).orElseThrow(() -> new AppServiceException(
+                        new AppError(ErrorType.NOT_FOUND, "该加载器暂不支持",
+                                loader.id() + " is not registered")));
+                List<LoaderVersion> available = provider.listVersions(minecraftVersion);
+                String chosen = requireAvailableVersion(loader, minecraftVersion,
+                        loaderVersion, available);
+                addition = provider.prepare(minecraftVersion, chosen);
+                loaderVersion = chosen;
+            }
+
+            return planner.plan(gameDirectory, minecraftVersion, versionJson,
+                    rawJsonOf(versionJson), assetIndex, loader, provider, loaderVersion, addition);
+        } catch (MetadataService.MetadataFetchException e) {
+            throw new AppServiceException(e.error());
+        } catch (UnsupportedVersionException e) {
+            throw new AppServiceException(new AppError(
+                    ErrorType.INCOMPATIBLE_VERSION,
+                    "该加载器版本不支持 Minecraft " + minecraftVersion,
+                    e.getMessage()));
+        } catch (IOException e) {
+            throw new AppServiceException(loaderError(loader, e));
+        }
+    }
+
+    /**
+     * Confirms a loader version is installable, so a typo in the UI is caught
+     * before a plan is built from it.
+     */
+    private String requireAvailableVersion(
+            LoaderId loader,
+            String minecraftVersion,
+            String requested,
+            List<LoaderVersion> available) throws UnsupportedVersionException {
+
+        if (available.isEmpty()) {
+            throw new UnsupportedVersionException(loader.id(), minecraftVersion,
+                    requested == null ? "" : requested,
+                    loader.displayName() + " 没有适用于 Minecraft " + minecraftVersion + " 的版本");
+        }
+        String wanted = requested == null ? "" : requested.trim();
+        if (wanted.isEmpty()) {
+            // The caller did not choose; the provider's list is ordered by
+            // preference, so the first entry is the documented default.
+            return available.get(0).version();
+        }
+        for (LoaderVersion candidate : available) {
+            if (candidate.version().equals(wanted)) {
+                return candidate.version();
+            }
+        }
+        throw new UnsupportedVersionException(loader.id(), minecraftVersion, wanted,
+                loader.displayName() + " " + wanted + " 不支持 Minecraft " + minecraftVersion);
+    }
+
+    private MinecraftVersion findVersion(String id, boolean preferMirror)
+            throws MetadataService.MetadataFetchException, AppServiceException {
+        VersionManifest manifest = metadata.loadManifest(preferMirror);
+        for (MinecraftVersion version : manifest.versions()) {
+            if (version.id().equals(id)) {
+                return version;
+            }
+        }
+        throw new AppServiceException(new AppError(
+                ErrorType.NOT_FOUND,
+                "找不到 Minecraft 版本 " + id,
+                "not present in the version manifest"));
+    }
+
+    private String rawJsonOf(VersionJson json) {
+        // MetadataService caches the exact text it parsed; the version JSON is
+        // written to disk byte-for-byte so a launcher sees no difference between
+        // this install and an official one.
+        return metadata.cachedVersionJsonText(json);
+    }
+
+    /**
+     * Executes a plan.
+     *
+     * @param plan the plan from {@link #plan}
+     * @param progress receives progress snapshots from arbitrary threads
+     * @param cancelled set to request cancellation
+     * @return the outcome
+     */
+    public Installer.Outcome install(
+            InstallPlan plan,
+            java.util.function.Consumer<InstallProgress> progress,
+            java.util.concurrent.atomic.AtomicBoolean cancelled) {
+        logger.info("开始安装 " + plan.versionId() + " → " + plan.gameDirectory());
+        return installer.execute(plan, progress, cancelled);
+    }
+
+    /** Drops cached metadata, e.g. after a network failure and a retry. */
+    public void resetMetadataCache() {
+        metadata.invalidate();
+    }
+
+    /** Which loaders this build can offer. */
+    public List<LoaderId> supportedLoaders() {
+        List<LoaderId> ids = new ArrayList<>();
+        ids.add(LoaderId.VANILLA);
+        for (LoaderProvider provider : loaders.all()) {
+            if (provider.loaderId() != LoaderId.VANILLA) {
+                ids.add(provider.loaderId());
+            }
+        }
+        ids.sort(java.util.Comparator.comparingInt(Enum::ordinal));
+        return List.copyOf(ids);
+    }
+
+    private static AppError loaderError(LoaderId loader, IOException cause) {
+        AppError carried = cause instanceof io.github.mcxz.app.loader.MetadataFetcher.MetadataIOException io
+                ? io.error()
+                : null;
+        if (carried != null) {
+            return carried;
+        }
+        return new AppError(
+                ErrorType.NETWORK_UNREACHABLE,
+                "无法获取 " + loader.displayName() + " 的版本列表",
+                cause.getClass().getSimpleName() + ": " + cause.getMessage(),
+                cause);
+    }
+
+    /** A failure with a typed error the UI can render without inspecting messages. */
+    public static final class AppServiceException extends Exception {
+        private final AppError error;
+
+        AppServiceException(AppError error) {
+            super(error.message());
+            this.error = Objects.requireNonNull(error, "error");
+        }
+
+        public AppError error() {
+            return error;
+        }
+    }
+}
