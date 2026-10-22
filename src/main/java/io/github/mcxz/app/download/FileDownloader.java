@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Downloads a single file into the staging area and verifies it.
@@ -33,6 +34,19 @@ public final class FileDownloader {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(15);
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(60);
+    /**
+     * How long the body may stop producing bytes before the transfer is abandoned.
+     *
+     * <p>{@link HttpRequest.Builder#timeout} does not bound this case: with a
+     * streaming body handler the timeout covers receiving the response headers, and
+     * the subsequent reads are unbounded. A mirror that accepts the connection and
+     * then never sends the body left a real install blocked in {@code read()} for
+     * over half an hour with a zero-byte temp file. The watchdog turns that silent
+     * hang into a retryable timeout.
+     */
+    private static final Duration STALL_TIMEOUT = Duration.ofSeconds(45);
+    /** How often the watchdog samples activity. */
+    private static final Duration WATCHDOG_TICK = Duration.ofSeconds(5);
 
     private final HttpClient client;
     private final String userAgent;
@@ -120,6 +134,14 @@ public final class FileDownloader {
             }
 
             return Outcome.success(tempFile, written, integrity.isVerifiable());
+        } catch (StallException e) {
+            deleteQuietly(tempFile);
+            return Outcome.failed(new AppError(
+                    ErrorType.TIMEOUT,
+                    "下载停滞，正在重试",
+                    "no data for " + STALL_TIMEOUT.toSeconds() + "s after "
+                            + e.bytesReceived() + " bytes from " + url.getHost(),
+                    e));
         } catch (java.net.http.HttpConnectTimeoutException e) {
             return Outcome.failed(new AppError(
                     ErrorType.TIMEOUT, "连接下载源超时", "connect timeout", e));
@@ -144,13 +166,40 @@ public final class FileDownloader {
     /**
      * Streams the body to disk.
      *
+     * <p>A watchdog thread closes the stream when the peer stops sending. Checking
+     * the deadline inside this loop would be useless: {@code read()} is exactly the
+     * call that blocks forever, so the check would never run. Closing the body from
+     * another thread is what actually unblocks it.
+     *
      * @return bytes written, or -1 when cancelled
+     * @throws StallException when no bytes arrived for {@link #STALL_TIMEOUT}
      */
     private long copyBody(
             InputStream body, Path target, ProgressListener progress, AtomicBoolean cancelled)
             throws IOException {
         long count = 0;
         byte[] buffer = new byte[64 * 1024];
+        AtomicLong lastActivity = new AtomicLong(System.nanoTime());
+        AtomicBoolean stalled = new AtomicBoolean(false);
+        AtomicBoolean finished = new AtomicBoolean(false);
+
+        Thread watchdog = new Thread(() -> {
+            while (!finished.get()) {
+                try {
+                    Thread.sleep(WATCHDOG_TICK.toMillis());
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (System.nanoTime() - lastActivity.get() > STALL_TIMEOUT.toNanos()) {
+                    stalled.set(true);
+                    closeQuietly(body);
+                    return;
+                }
+            }
+        }, "mcxz-download-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+
         try (InputStream in = body;
                 OutputStream out = Files.newOutputStream(
                         target,
@@ -164,12 +213,51 @@ public final class FileDownloader {
                 }
                 out.write(buffer, 0, read);
                 count += read;
+                lastActivity.set(System.nanoTime());
                 if (progress != null) {
                     progress.onBytes(count);
                 }
             }
+            if (stalled.get()) {
+                throw new StallException(count);
+            }
+        } catch (IOException e) {
+            if (stalled.get()) {
+                // The watchdog closed the stream; the read error is a symptom, the
+                // stall is the cause. Report the cause so the caller retries.
+                throw new StallException(count);
+            }
+            throw e;
+        } finally {
+            finished.set(true);
+            watchdog.interrupt();
         }
         return count;
+    }
+
+    private static void closeQuietly(InputStream stream) {
+        try {
+            stream.close();
+        } catch (IOException ignored) {
+            // We are already abandoning this transfer.
+        }
+    }
+
+    /** Signals that the peer stopped sending body bytes. */
+    static final class StallException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        private final long bytesReceived;
+
+        StallException(long bytesReceived) {
+            super("no data received for " + STALL_TIMEOUT.toSeconds() + "s after "
+                    + bytesReceived + " bytes");
+            this.bytesReceived = bytesReceived;
+        }
+
+        long bytesReceived() {
+            return bytesReceived;
+        }
     }
 
     /**
@@ -235,14 +323,6 @@ public final class FileDownloader {
             Files.deleteIfExists(path);
         } catch (IOException ignored) {
             // A stale temp file is overwritten on the next attempt.
-        }
-    }
-
-    private static void closeQuietly(InputStream stream) {
-        try {
-            stream.close();
-        } catch (IOException ignored) {
-            // Nothing useful to do; the connection is released on GC.
         }
     }
 

@@ -3,6 +3,7 @@ package io.github.mcxz.app.download;
 import io.github.mcxz.app.domain.AppError;
 import io.github.mcxz.app.domain.ErrorType;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -15,8 +16,11 @@ import java.util.Objects;
  * Fetches small textual resources: the version manifest, version JSONs, loader
  * metadata. Payload downloads go through {@link DownloadEngine} instead.
  *
- * <p>All reads are bounded by a body-size cap. A metadata endpoint that suddenly
- * returns a 2 GB stream must not be allowed to exhaust the heap of a desktop app.
+ * <p>All reads are bounded by a body-size cap and by a stall watchdog. A metadata
+ * endpoint that suddenly returns a 2 GB stream must not be allowed to exhaust the
+ * heap of a desktop app, and a host that accepts the connection and then goes
+ * silent must not be allowed to hang the install forever — see
+ * {@link StreamWatchdog} for why the per-request timeout cannot do that job.
  */
 public final class HttpFetcher {
 
@@ -34,11 +38,21 @@ public final class HttpFetcher {
     private final HttpClient client;
     private final Duration requestTimeout;
     private final String userAgent;
+    private final Duration stallTimeout;
 
     public HttpFetcher(HttpClient client, Duration requestTimeout, String userAgent) {
+        this(client, requestTimeout, userAgent, StreamWatchdog.STALL_TIMEOUT);
+    }
+
+    /**
+     * @param stallTimeout how long a silent peer is tolerated; tests pass a short
+     *     value so the watchdog path can be exercised without a 45 second wait
+     */
+    HttpFetcher(HttpClient client, Duration requestTimeout, String userAgent, Duration stallTimeout) {
         this.client = Objects.requireNonNull(client, "client");
         this.requestTimeout = Objects.requireNonNull(requestTimeout, "requestTimeout");
         this.userAgent = Objects.requireNonNull(userAgent, "userAgent");
+        this.stallTimeout = Objects.requireNonNull(stallTimeout, "stallTimeout");
     }
 
     public static HttpFetcher create(String userAgent) {
@@ -78,10 +92,7 @@ public final class HttpFetcher {
         if (!HttpClients.isSecure(uri)) {
             // Mirrors are https-only; a plain-http URL means a bug upstream and
             // must be refused rather than downgraded.
-            return FetchResult.failed(new AppError(
-                    ErrorType.INTERNAL_ERROR,
-                    "拒绝使用非加密来源",
-                    "non-https URI: " + uri.getHost()), -1);
+            return FetchResult.failed(notSecure(uri), -1);
         }
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(requestTimeout)
@@ -89,49 +100,12 @@ public final class HttpFetcher {
                 .header("Accept", "application/json, text/plain, */*")
                 .GET()
                 .build();
-        try {
-            HttpResponse<byte[]> response =
-                    client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            byte[] body = response.body();
-            if (body.length > MAX_BODY_BYTES) {
-                return FetchResult.failed(new AppError(
-                        ErrorType.METADATA_INVALID,
-                        "服务端返回的元数据异常巨大",
-                        "body " + body.length + " bytes from " + uri.getHost()), response.statusCode());
-            }
-            int status = response.statusCode();
-            if (status != 200) {
-                return FetchResult.failed(errorForStatus(status, uri), status);
-            }
-            return FetchResult.of(new String(body, StandardCharsets.UTF_8), status, response.uri());
-        } catch (java.net.http.HttpConnectTimeoutException e) {
-            return FetchResult.failed(new AppError(
-                    ErrorType.TIMEOUT,
-                    "连接 " + uri.getHost() + " 超时",
-                    "connect timeout", e), -1);
-        } catch (java.net.http.HttpTimeoutException e) {
-            return FetchResult.failed(new AppError(
-                    ErrorType.TIMEOUT,
-                    "从 " + uri.getHost() + " 读取超时",
-                    "request timeout", e), -1);
-        } catch (java.net.ConnectException e) {
-            return FetchResult.failed(new AppError(
-                    ErrorType.NETWORK_UNREACHABLE,
-                    "无法连接到 " + uri.getHost(),
-                    "connect refused/unreachable", e), -1);
-        } catch (java.io.IOException e) {
-            // Also covers SSLHandshakeException, UnknownHostException, etc.
-            return FetchResult.failed(AppError.of(
-                    ErrorType.NETWORK_UNREACHABLE,
-                    "访问 " + uri.getHost() + " 失败",
-                    e), -1);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return FetchResult.failed(new AppError(
-                    ErrorType.CANCELLED,
-                    "操作已中断",
-                    "interrupted during fetch", e), -1);
+        BytesResult result = readBounded(request, uri, MAX_BODY_BYTES);
+        if (!result.ok()) {
+            return FetchResult.failed(result.error(), result.status());
         }
+        return FetchResult.of(new String(result.body(), StandardCharsets.UTF_8),
+                result.status(), result.finalUri());
     }
 
     /**
@@ -148,51 +122,129 @@ public final class HttpFetcher {
     public BytesResult fetchBytes(URI uri) {
         Objects.requireNonNull(uri, "uri");
         if (!HttpClients.isSecure(uri)) {
-            return BytesResult.failed(new AppError(
-                    ErrorType.INTERNAL_ERROR,
-                    "拒绝使用非加密来源",
-                    "non-https URI: " + uri.getHost()), -1);
+            return BytesResult.failed(notSecure(uri), -1);
         }
         HttpRequest request = HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofMinutes(2))
+                .timeout(requestTimeout)
                 .header("User-Agent", userAgent)
                 .header("Accept", "application/java-archive, application/octet-stream, */*")
                 .GET()
                 .build();
+        return readBounded(request, uri, MAX_INSTALLER_BYTES);
+    }
+
+    /**
+     * Sends the request and reads the body with both a size cap and a stall
+     * watchdog.
+     *
+     * <p>The body is consumed as a stream rather than with
+     * {@code BodyHandlers.ofByteArray()} precisely so the watchdog can intervene:
+     * the byte-array handler gives no handle on the transfer while it is stuck, and
+     * a stalled peer would hold the calling thread forever. Measured against
+     * {@code maven.minecraftforge.net}, a request that declared a 30 second timeout
+     * was still blocked after three minutes because the body had stalled.
+     */
+    private BytesResult readBounded(HttpRequest request, URI uri, long maxBytes) {
+        HttpResponse<InputStream> response;
         try {
-            HttpResponse<byte[]> response =
-                    client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            byte[] body = response.body();
-            if (body.length > MAX_INSTALLER_BYTES) {
-                return BytesResult.failed(new AppError(
-                        ErrorType.HTTP_ERROR,
-                        "服务端返回的文件异常巨大",
-                        "body " + body.length + " bytes from " + uri.getHost()),
-                        response.statusCode());
-            }
-            int status = response.statusCode();
-            if (status != 200) {
-                return BytesResult.failed(errorForStatus(status, uri), status);
-            }
-            return BytesResult.of(body, status, response.uri());
+            response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
         } catch (java.net.http.HttpConnectTimeoutException e) {
             return BytesResult.failed(new AppError(
-                    ErrorType.TIMEOUT, "连接 " + uri.getHost() + " 超时", "connect timeout", e), -1);
+                    ErrorType.TIMEOUT,
+                    "连接 " + uri.getHost() + " 超时",
+                    "connect timeout", e), -1);
         } catch (java.net.http.HttpTimeoutException e) {
             return BytesResult.failed(new AppError(
-                    ErrorType.TIMEOUT, "从 " + uri.getHost() + " 读取超时", "request timeout", e), -1);
+                    ErrorType.TIMEOUT,
+                    "从 " + uri.getHost() + " 读取超时",
+                    "request timeout", e), -1);
         } catch (java.net.ConnectException e) {
             return BytesResult.failed(new AppError(
-                    ErrorType.NETWORK_UNREACHABLE, "无法连接到 " + uri.getHost(),
+                    ErrorType.NETWORK_UNREACHABLE,
+                    "无法连接到 " + uri.getHost(),
                     "connect refused/unreachable", e), -1);
         } catch (java.io.IOException e) {
+            // Also covers SSLHandshakeException, UnknownHostException, etc.
             return BytesResult.failed(AppError.of(
-                    ErrorType.NETWORK_UNREACHABLE, "访问 " + uri.getHost() + " 失败", e), -1);
+                    ErrorType.NETWORK_UNREACHABLE,
+                    "访问 " + uri.getHost() + " 失败",
+                    e), -1);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return BytesResult.failed(new AppError(
-                    ErrorType.CANCELLED, "操作已中断", "interrupted during fetch", e), -1);
+                    ErrorType.CANCELLED,
+                    "操作已中断",
+                    "interrupted during fetch", e), -1);
         }
+
+        int status = response.statusCode();
+        URI finalUri = response.uri();
+        StreamWatchdog watchdog = null;
+        try (InputStream body = response.body()) {
+            watchdog = new StreamWatchdog(body, stallTimeout);
+            if (status != 200) {
+                // The body of an error response is not worth reading.
+                return BytesResult.failed(errorForStatus(status, uri), status);
+            }
+            ReadOutcome outcome = readAll(body, watchdog, maxBytes);
+            if (outcome.bytes() == null) {
+                return BytesResult.failed(watchdog.stalled()
+                        ? new AppError(ErrorType.TIMEOUT,
+                                "从 " + uri.getHost() + " 读取停滞",
+                                watchdog.describe(outcome.total()))
+                        : new AppError(ErrorType.HTTP_ERROR,
+                                "服务端返回的文件异常巨大",
+                                "body exceeds " + maxBytes + " bytes from " + uri.getHost()),
+                        status);
+            }
+            return BytesResult.of(outcome.bytes(), status, finalUri);
+        } catch (IOException e) {
+            // The watchdog unblocks a stuck read by closing the stream, which
+            // surfaces here as an IOException. Without this check a stall would be
+            // misreported as a plain network failure and never retried against the
+            // next mirror.
+            if (watchdog != null && watchdog.stalled()) {
+                return BytesResult.failed(new AppError(ErrorType.TIMEOUT,
+                        "从 " + uri.getHost() + " 读取停滞",
+                        watchdog.describe(0), e), status);
+            }
+            return BytesResult.failed(AppError.of(
+                    ErrorType.NETWORK_UNREACHABLE,
+                    "读取 " + uri.getHost() + " 的响应失败",
+                    e), -1);
+        } finally {
+            if (watchdog != null) {
+                watchdog.close();
+            }
+        }
+    }
+
+    /**
+     * Bytes read so far, or {@code null} when the cap was exceeded or the peer
+     * stalled.
+     */
+    private record ReadOutcome(byte[] bytes, long total) {}
+
+    /**
+     * Reads at most {@code maxBytes}; returns a null byte array when the cap is
+     * exceeded or the peer stalls. The byte count is reported either way so the
+     * error message can say how far the transfer got.
+     */
+    private static ReadOutcome readAll(InputStream body, StreamWatchdog watchdog, long maxBytes)
+            throws IOException {
+        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(64 * 1024);
+        byte[] chunk = new byte[64 * 1024];
+        long total = 0;
+        int read;
+        while ((read = body.read(chunk)) >= 0) {
+            total += read;
+            if (total > maxBytes) {
+                return new ReadOutcome(null, total);
+            }
+            watchdog.touch();
+            buffer.write(chunk, 0, read);
+        }
+        return new ReadOutcome(buffer.toByteArray(), total);
     }
 
     /**
@@ -218,7 +270,15 @@ public final class HttpFetcher {
         }
     }
 
-    private static AppError errorForStatus(int status, URI uri) {        if (status == 404) {
+    private static AppError notSecure(URI uri) {
+        return new AppError(
+                ErrorType.INTERNAL_ERROR,
+                "拒绝使用非加密来源",
+                "non-https URI: " + uri.getHost());
+    }
+
+    private static AppError errorForStatus(int status, URI uri) {
+        if (status == 404) {
             return new AppError(
                     ErrorType.NOT_FOUND,
                     "该版本或文件在 " + uri.getHost() + " 上不存在",

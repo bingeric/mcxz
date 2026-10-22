@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -57,12 +58,48 @@ class StagingAreaTest {
     }
 
     @Test
-    @DisplayName("create() is idempotent so a second install run does not fail")
-    void createIsIdempotent() throws IOException {
+    @DisplayName("a second install cannot claim a directory that is already installing")
+    void createRefusesASecondOwner() throws IOException {
         StagingArea first = StagingArea.create(gameDirectory);
-        StagingArea second = StagingArea.create(gameDirectory);
+        StagingArea second = null;
+        try {
+            StagingArea.InstallBusyException busy = assertThrows(
+                    StagingArea.InstallBusyException.class,
+                    () -> StagingArea.create(gameDirectory),
+                    "two installs sharing one directory delete each other's temp files");
 
-        assertEquals(first.directory(), second.directory());
+            assertAll(
+                    () -> assertTrue(busy.getMessage().contains(gameDirectory.toString()),
+                            "the error must name the directory: " + busy.getMessage()),
+                    () -> assertTrue(Files.isDirectory(first.directory()),
+                            "the running install keeps its staging directory"));
+
+            // Releasing the first owner must let the next one in.
+            first.cleanup();
+            second = StagingArea.create(gameDirectory);
+            assertTrue(Files.isDirectory(second.directory()),
+                    "after cleanup a new install must be able to start");
+        } finally {
+            first.cleanup();
+            if (second != null) {
+                second.cleanup();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("cleanup() releases the directory lock and removes the lock file")
+    void cleanupReleasesTheLock() throws IOException {
+        StagingArea staging = StagingArea.create(gameDirectory);
+        Path lockFile = gameDirectory.resolve(StagingArea.LOCK_FILE_NAME);
+
+        staging.cleanup();
+
+        assertAll(
+                () -> assertFalse(Files.exists(lockFile),
+                        "a finished install must not leave the lock file behind"),
+                () -> assertDoesNotThrow(() -> StagingArea.create(gameDirectory).cleanup(),
+                        "the next install must be able to claim the directory"));
     }
 
     @Test

@@ -26,6 +26,7 @@ desktop.ini
 
 # Local test output / scratch game directories
 .test-game/
+.test-game-*/
 .local/
 *.log
 

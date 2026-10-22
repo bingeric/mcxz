@@ -3,10 +3,13 @@ package io.github.mcxz.app.application;
 import io.github.mcxz.app.download.DownloadEngine;
 import io.github.mcxz.app.download.HttpClients;
 import io.github.mcxz.app.download.HttpFetcher;
+import io.github.mcxz.app.loader.BinaryFetcher;
 import io.github.mcxz.app.loader.LoaderMetaSource;
 import io.github.mcxz.app.loader.LoaderRegistry;
 import io.github.mcxz.app.loader.MetadataFetcher;
 import io.github.mcxz.app.loader.fabric.FabricLoaderProvider;
+import io.github.mcxz.app.loader.forge.ForgeLoaderProvider;
+import io.github.mcxz.app.loader.neoforge.NeoForgeLoaderProvider;
 import io.github.mcxz.app.loader.quilt.QuiltLoaderProvider;
 import io.github.mcxz.app.loader.vanilla.VanillaLoaderProvider;
 import io.github.mcxz.app.logging.AppLogger;
@@ -82,6 +85,15 @@ public final class AppContext {
         LoaderMetaSource quiltMeta = metaSource(resolver, "quilt/meta", "v3/versions/loader");
         loaders.register(new QuiltLoaderProvider(metadataFetcher, quiltMeta));
 
+        // Forge and NeoForge read both documents out of the installer jar, and both
+        // resolve Maven artifacts through the same source layer, so they share one
+        // binary fetcher and one Maven endpoint builder.
+        BinaryFetcher binaries = BinaryFetcher.of(fetcher);
+        loaders.register(new ForgeLoaderProvider(
+                metadataFetcher, mavenSource(resolver, "forge/maven"), binaries));
+        loaders.register(new NeoForgeLoaderProvider(
+                metadataFetcher, mavenSource(resolver, "neoforge/maven"), binaries));
+
         InstallPlanner planner = new InstallPlanner();
         DownloadEngine engine = DownloadEngine.create(resolver, logger, 8, USER_AGENT);
         ProcessRunner processRunner = new ProcessRunner(logger);
@@ -143,6 +155,29 @@ public final class AppContext {
                 // No source claimed that path; the provider will report a clean
                 // metadata error rather than a null pointer.
                 return List.of();
+            }
+            return List.copyOf(endpoints);
+        };
+    }
+
+    /**
+     * Builds the Maven root candidates for a loader family.
+     *
+     * <p>Each candidate is the full URL of the requested path, not a bare root, so
+     * a provider can hand it straight to a fetcher and never has to concatenate.
+     * Only sources that registered for {@link ResourceKind#LOADER_INSTALLER} are
+     * consulted, which is exactly the set known to serve loader artifacts.
+     */
+    private static LoaderMetaSource mavenSource(SourceResolver resolver, String group) {
+        return relativePath -> {
+            List<URI> endpoints = new ArrayList<>();
+            for (io.github.mcxz.app.domain.DownloadSource source
+                    : resolver.sourcesFor(io.github.mcxz.app.domain.ResourceKind.LOADER_INSTALLER)) {
+                resolver.resolve(
+                                io.github.mcxz.app.domain.ResourceKind.LOADER_INSTALLER,
+                                source,
+                                new SourceResolver.ResourceRequest(group, relativePath, ""))
+                        .ifPresent(endpoints::add);
             }
             return List.copyOf(endpoints);
         };

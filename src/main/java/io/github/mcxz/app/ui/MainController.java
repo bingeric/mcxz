@@ -210,7 +210,10 @@ public final class MainController {
 
         refreshButton.setOnAction(event -> loadVersions());
 
-        snapshotBox.setSelected(true);
+        // Releases only by default. Snapshots outnumber releases roughly three to
+        // one, so starting with them visible buries every stable version under a
+        // wall of 26.4-snapshot-N entries and makes the obvious first pick wrong.
+        snapshotBox.setSelected(false);
         snapshotBox.selectedProperty().addListener((obs, old, value) -> applyFilter());
 
         Region spacer = new Region();
@@ -227,6 +230,11 @@ public final class MainController {
         heading.getStyleClass().add("section-title");
 
         loaderBox.getItems().setAll(LoaderId.values());
+        // Start on Vanilla rather than on an empty dropdown: an unselected combo
+        // reads as "no loader is available", which is the opposite of the truth,
+        // and it leaves the install button permanently disabled until the user
+        // guesses that a choice is required.
+        loaderBox.getSelectionModel().selectFirst();
         loaderBox.setConverter(new StringConverter<>() {
             @Override
             public String toString(LoaderId id) {
@@ -344,8 +352,10 @@ public final class MainController {
             refreshButton.setDisable(false);
             setStatus("已获取 " + versions.size() + " 个版本");
             if (!versions.isEmpty() && versionList.getSelectionModel().isEmpty()) {
-                // Preselect the newest release: it is what most people want and
-                // it saves a click without hiding any choice.
+                // Preselect the newest release shown, not simply the first row: with
+                // snapshots filtered out the first row already is the newest release,
+                // but a user who typed a filter has narrowed the list deliberately, so
+                // selecting row one keeps their intent.
                 versionList.getSelectionModel().selectFirst();
             }
         }, error -> {

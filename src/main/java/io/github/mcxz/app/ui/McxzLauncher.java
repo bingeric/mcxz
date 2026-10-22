@@ -34,6 +34,10 @@ public final class McxzLauncher {
 
         private static final int WINDOW_WIDTH = 960;
         private static final int WINDOW_HEIGHT = 680;
+        private static final int MIN_WIDTH = 820;
+        private static final int MIN_HEIGHT = 560;
+        /** Never open taller or wider than this fraction of the usable screen. */
+        private static final double SCREEN_FILL = 0.9;
 
         @Override
         public void start(Stage stage) {
@@ -45,13 +49,66 @@ public final class McxzLauncher {
 
             stage.setTitle("MCXZ — Minecraft 安装器");
             stage.setScene(scene);
-            stage.setMinWidth(820);
-            stage.setMinHeight(600);
+            stage.setMinWidth(MIN_WIDTH);
+            stage.setMinHeight(MIN_HEIGHT);
+            // The logical size above is a wish, not a guarantee. On a laptop panel
+            // running at 150% scaling the usable height can be under 700 logical
+            // pixels, and a window taller than the screen hides the install button
+            // and the log with no way to scroll to them.
+            fitToScreen(stage);
             loadIcon(stage);
             stage.setOnCloseRequest(event -> controller.shutdown());
             stage.show();
 
             controller.start();
+        }
+
+        /** Shrinks the opening window when the usable screen area is smaller. */
+        private void fitToScreen(Stage stage) {
+            var screen = primaryScreen();
+            if (screen == null) {
+                return;
+            }
+            // Screen.getVisualBounds() reports the panel in its own pixel grid, while
+            // a Stage is positioned and sized in logical units. At 150% scaling those
+            // differ by a factor of 1.5, so using the bounds directly made the window
+            // taller than the screen and pushed the install button and log out of
+            // reach. Divide by the output scale to get comparable numbers.
+            var bounds = screen.getVisualBounds();
+            double scale = Math.max(1.0, screen.getOutputScaleX());
+            double usableWidth = bounds.getWidth() / scale;
+            double usableHeight = bounds.getHeight() / scale;
+            double originX = bounds.getMinX() / scale;
+            double originY = bounds.getMinY() / scale;
+
+            double width = Math.max(MIN_WIDTH,
+                    Math.min(WINDOW_WIDTH, usableWidth * SCREEN_FILL));
+            double height = Math.max(MIN_HEIGHT,
+                    Math.min(WINDOW_HEIGHT, usableHeight * SCREEN_FILL));
+            stage.setWidth(width);
+            stage.setHeight(height);
+            // Centre using the numbers just computed rather than reading them back:
+            // the width and height of a stage that has not been shown yet report NaN
+            // on some window managers, and a NaN coordinate silently cancels the
+            // placement.
+            stage.setX(originX + Math.max(0, (usableWidth - width) / 2));
+            stage.setY(originY + Math.max(0, (usableHeight - height) / 2));
+        }
+
+        /**
+         * The primary screen, falling back to whatever screen exists.
+         *
+         * <p>{@code Screen.getPrimary()} can answer null on a single-monitor setup
+         * while {@code getScreens()} is not empty, which used to skip the sizing
+         * pass entirely and leave the window at its unscaled default size.
+         */
+        private static javafx.stage.Screen primaryScreen() {
+            var screen = javafx.stage.Screen.getPrimary();
+            if (screen != null) {
+                return screen;
+            }
+            var screens = javafx.stage.Screen.getScreens();
+            return screens.isEmpty() ? null : screens.get(0);
         }
 
         private void loadStylesheet(Scene scene) {

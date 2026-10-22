@@ -123,8 +123,8 @@ public final class DefaultSourceResolver implements SourceResolver {
             "bmclapi2 /quilt-meta/v3/... returns 404 COMMON_NO_SUCH_OBJECT as of 2026-10; "
                     + "use https://meta.quiltmc.org directly",
             "neoforge-meta",
-            "bmclapi2 /neoforge/minecraft/{ver} returns 404; there is no verified NeoForge "
-                    + "mirror route, use maven.neoforged.net",
+            "bmclapi2 /neoforge/minecraft/{ver} returns 404; the NeoForge Maven index is "
+                    + "reachable through maven.creeperhost.net instead",
             "bmcl-maven",
             "bmclapi2 /maven/net/neoforged/... returns 404; Forge under /maven/ does work",
             "assets-root",
@@ -277,6 +277,16 @@ public final class DefaultSourceResolver implements SourceResolver {
         if (source == NEOFORGE_OFFICIAL) {
             return group.startsWith("neoforge/")
                     ? Optional.of(URI.create("https://maven.neoforged.net/releases/" + logical.path()))
+                    : Optional.empty();
+        }
+        if (source == CREEPERHOST) {
+            // A generic Maven proxy. It answers for both loader families, which is
+            // what makes Forge and NeoForge metadata reachable on networks where
+            // the vendor Maven hosts are poisoned: measured, the NeoForged host
+            // resolves to an unrelated address and times out, while this proxy
+            // serves the same paths.
+            return group.equals("forge/maven") || group.equals("neoforge/maven")
+                    ? Optional.of(URI.create("https://maven.creeperhost.net/" + logical.path()))
                     : Optional.empty();
         }
         if (source == BMCLAPI) {

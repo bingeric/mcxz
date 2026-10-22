@@ -131,6 +131,14 @@ public final class Installer {
         try {
             Files.createDirectories(root);
             staging = StagingArea.create(root);
+        } catch (StagingArea.InstallBusyException e) {
+            // Not a disk failure: another install owns this directory, and retrying
+            // now would fail identically. Reported as a conflict the user can resolve.
+            logger.error("另一个安装进程正在使用 " + root);
+            return Outcome.failure(root, warnings,
+                    new AppError(ErrorType.TARGET_CONFLICT,
+                            "这个游戏目录正在被另一个安装任务使用",
+                            "请先关闭其他 MCXZ 窗口或等待它完成后再试：" + root, e), 0);
         } catch (IOException e) {
             return Outcome.failure(root, warnings, StagingArea.ioError("创建临时目录", e), 0);
         }

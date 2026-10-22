@@ -93,6 +93,17 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
     timeout.set(Duration.ofMinutes(45))
     maxHeapSize = "1g"
     systemProperty("mcxz.test.offline", "false")
+    // Test parameters must reach the test JVM, not just the Gradle JVM. Accept both
+    // -P (project property, always forwarded) and -D (system property, forwarded when
+    // the build JVM happens to carry it) so a caller can point one run at a scratch
+    // directory without editing this file.
+    listOf("gameDir", "minecraftVersion", "loader", "loaderVersion").forEach { name ->
+        val key = "mcxz.test.$name"
+        val value = (findProperty(key) as String?) ?: System.getProperty(key)
+        if (value != null) {
+            systemProperty(key, value)
+        }
+    }
     testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
