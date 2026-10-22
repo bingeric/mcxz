@@ -2,21 +2,33 @@
 
 > 这份文档回答什么问题：**MCXZ 生成的文件在 HMCL / PCL 里能不能被识别、依据是什么、我们已经验证过什么、还差哪些验证？**
 
-- 本文档事实截止时间：**2026-10-21**
-- 验证等级：**产物结构的依据是源码与官方 installer 的真实产物**；**HMCL / PCL 的真机验证为零**——本文档不含任何「已验证兼容」的结论，所有兼容性条目都标为待验证。
+- 本文档事实截止时间：**2026-10-22**
+- 验证等级：**产物结构的依据是源码与五次真实安装的落盘结果**；**HMCL / PCL 的真机验证为零**——本文档不含任何「已验证兼容」的结论，所有兼容性条目都标为待验证。
 - 事实来源：[`VanillaFileCollector.java`](../src/main/java/io/github/mcxz/app/loader/vanilla/VanillaFileCollector.java)、[`FabricLoaderProvider.java`](../src/main/java/io/github/mcxz/app/loader/fabric/FabricLoaderProvider.java)、[`InstallVerifier.java`](../src/main/java/io/github/mcxz/app/application/InstallVerifier.java)、[`docs/research/forge-neoforge-install.md`](research/forge-neoforge-install.md)、[`docs/LOADER_SUPPORT_MATRIX.md`](LOADER_SUPPORT_MATRIX.md)
 
 ## 1. 首先说清楚：我们验证了什么、没验证什么
 
 | 项目 | 状态 |
 |---|---|
-| MCXZ 生成 `versions/<id>/<id>.json` 且 `id` == 目录名 | ✅ **代码保证**（`InstallVerifier` 第一道检查；不一致即 `VERIFICATION_FAILED`） |
-| 产物目录结构符合 Minecraft 标准版本目录布局 | ✅ **设计对齐**（与官方 installer 产物逐字段对照过） |
+| MCXZ 生成 `versions/<id>/<id>.json` 且 `id` == 目录名 | ✅ **代码保证 + 五次真实安装实测**（`InstallVerifier` 第一道检查；不一致即 `VERIFICATION_FAILED`） |
+| 产物目录结构符合 Minecraft 标准版本目录布局 | ✅ **五次真实安装逐字段核对**（见 §1.1） |
 | HMCL 能识别 MCXZ 装出来的版本 | ⚪ **未验证**——从未在 HMCL 里试过 |
 | PCL 能识别 MCXZ 装出来的版本 | ⚪ **未验证**——从未在 PCL 里试过 |
 | HMCL / PCL 能**启动** MCXZ 装出来的版本 | ⚪ **未验证** |
 
 **因此：本文件不得被引用为「MCXZ 兼容 HMCL / PCL」的证据。** README 的「启动器兼容验证」档位目前对全部加载器都是空的。
+
+### 1.1 已经落盘的五份真实产物（可直接用启动器打开这些目录）
+
+| 加载器 | 目录 | `versions/` 下的 profile | `id` | `inheritsFrom` | `mainClass` |
+|---|---|---|---|---|---|
+| Vanilla | `D:\mcxz\.test-game` | `1.20.1/1.20.1.json`（34974 B） | `1.20.1` | — | `net.minecraft.client.main.Main` |
+| Fabric | `D:\mcxz\.test-game-fabric` | `fabric-loader-0.20.1-1.20.1/…json`（2862 B） | `fabric-loader-0.20.1-1.20.1` | `1.20.1` | `net.fabricmc.loader.impl.launch.knot.KnotClient` |
+| Quilt | `D:\mcxz\.test-game-quilt` | `quilt-loader-0.20.0-beta.9-1.20.1/…json`（1449 B） | `quilt-loader-0.20.0-beta.9-1.20.1` | `1.20.1` | `org.quiltmc.loader.impl.launch.knot.KnotClient` |
+| Forge | `D:\mcxz\.test-game-forge` | `1.20.1-forge-47.4.28/…json`（16629 B） | `1.20.1-forge-47.4.28` | `1.20.1` | `cpw.mods.bootstraplauncher.BootstrapLauncher` |
+| NeoForge | `D:\mcxz\.test-game-neoforge` | `neoforge-21.1.264/…json`（21253 B） | `neoforge-21.1.264` | `1.21.1` | `cpw.mods.bootstraplauncher.BootstrapLauncher` |
+
+五份产物都满足「目录名 == JSON 内 `id`」，且 `inheritsFrom` 指向同目录下真实存在的原版 profile。**这五处是 V1–V8 的直接输入，用户在 HMCL / PCL 里打开对应目录即可完成验证。**
 
 ## 2. 产物结构与两个启动器的已知扫描规则对照
 
@@ -63,14 +75,14 @@ Forge / NeoForge 的特殊性来自事实：启动时需要三个**只可能由 
 
 | # | 验证项 | 前置条件 | 记录什么 |
 |---|---|---|---|
-| V1 | Vanilla 1.20.1 装到空目录，HMCL 识别 | 完成一次真实安装 | HMCL 版本号、版本是否出现在列表、`versions/` 内容快照 |
+| V1 | Vanilla 1.20.1 装到空目录，HMCL 识别 | ✅ **产物已就绪**：`D:\mcxz\.test-game` | HMCL 版本号、版本是否出现在列表、`versions/` 内容快照 |
 | V2 | Vanilla 1.20.1 在 HMCL 中启动到主菜单 | V1 | 启动耗时、是否崩、崩溃日志位置 |
 | V3 | Vanilla 1.20.1 装到空目录，PCL 识别 | 同上 | PCL 版本号、列表是否出现 |
-| V4 | Fabric 1.20.1 装到**已有原版**的目录，HMCL 识别 + 启动 | 原版已装 | 同上 + `inheritsFrom` 是否被正确解析 |
+| V4 | Fabric 1.20.1 装到**已有原版**的目录，HMCL 识别 + 启动 | ✅ **产物已就绪**：`D:\mcxz\.test-game-fabric` | 同上 + `inheritsFrom` 是否被正确解析 |
 | V5 | Fabric 装到**空目录**（不装原版） | — | 确认失败方式可读（预期：启动器解析 `inheritsFrom` 失败） |
-| V6 | Quilt 1.20.1 同 V4 | — | 同上 |
-| V7 | Forge 1.20.1 装到已有原版的目录，HMCL / PCL 识别 + 启动 | provider 完成后 | 三个 processor 产物是否存在 |
-| V8 | NeoForge 21.1.264 同 V7 | provider 完成后 | 同上 |
+| V6 | Quilt 1.20.1 同 V4 | ✅ **产物已就绪**：`D:\mcxz\.test-game-quilt` | 同上 |
+| V7 | Forge 1.20.1 装到已有原版的目录，HMCL / PCL 识别 + 启动 | ✅ **产物已就绪**：`D:\mcxz\.test-game-forge` | 三个 processor 产物是否存在 |
+| V8 | NeoForge 21.1.264 同 V7 | ✅ **产物已就绪**：`D:\mcxz\.test-game-neoforge` | 同上 |
 | V9 | 装到**用户已有的 HMCL 游戏目录**，确认不破坏已有版本 | — | 安装前后 `versions/` 与 `libraries/` 的差异 |
 | V10 | 中文/空格/超长路径的游戏目录 | — | 路径处理是否正常 |
 | V11 | 取消一次安装后，启动器仍能正常列出已有版本 | — | 检查 `.mcxz-staging/` 残留 |
@@ -95,10 +107,10 @@ Forge / NeoForge 的特殊性来自事实：启动时需要三个**只可能由 
 
 | 项 | 状态 |
 |---|---|
-| HMCL 真机识别与启动 | ⚪ 未实测——本文档的核心空缺 |
+| HMCL 真机识别与启动 | ⚪ 未实测——本文档的核心空缺；产物已就绪（见 §1.1） |
 | PCL 真机识别与启动 | ⚪ 未实测 |
-| HMCL / PCL 的具体版本号 | 待确认（负责人：lead）——尚未确定用哪个版本做验收基准 |
-| 方案 B 是否需要写 `launcher_profiles.json` | 待确认（负责人：lead）——取决于 V1/V4 结果 |
-| 启动器是否会因为 `.mcxz-staging/` 残留而报错 | ⚪ 未实测 |
+| HMCL / PCL 的具体版本号 | 待确认（负责人：user）——需用户用自己机器上的启动器版本做基准 |
+| 方案 B 是否需要写 `launcher_profiles.json` | 待定——取决于 V1/V4 结果。当前**不写**，理由见 §4 |
+| 启动器是否会因为 `.mcxz-staging/` 残留而报错 | ⚪ 未实测；但 `cleanup()` 在 `finally` 中执行，五次真实安装后均确认已清理 |
 | 启动器对 `libraries/` 中**未校验**的 Quilt 库的容忍度 | ⚪ 未实测 |
-| 多加载器共存时启动器的行为 | ⚪ 未实测 |
+| 多加载器共存时启动器的行为 | ⚪ 未实测；五次安装分别在独立目录中完成 |

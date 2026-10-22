@@ -51,15 +51,17 @@
 ```powershell
 # Windows
 .\gradlew.bat build        # 构建
-.\gradlew.bat test         # 运行测试
-.\gradlew.bat javafxRun    # 启动 GUI
+.\gradlew.bat test         # 运行测试（294 个单元测试，离线可跑）
+.\gradlew.bat run          # 启动 GUI
+.\gradlew.bat integrationTest  # 真实网络安装验证（耗时长，默认不随 build 运行）
 ```
 
 ```bash
 # Linux / macOS
 ./gradlew build
 ./gradlew test
-./gradlew javafxRun
+./gradlew run
+./gradlew integrationTest
 ```
 
 详细环境搭建与排错见 [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md)。
@@ -85,6 +87,20 @@
 权威矩阵见 [`docs/LOADER_SUPPORT_MATRIX.md`](docs/LOADER_SUPPORT_MATRIX.md) 与
 [`docs/LAUNCHER_COMPATIBILITY.md`](docs/LAUNCHER_COMPATIBILITY.md)。
 **不要把"设计支持"读成"已支持"。**
+
+### 当前实际进度
+
+| 加载器 | 实现完成 | 真实安装验证 | 启动器兼容验证 |
+|---|---|---|---|
+| Vanilla | ✅ | ✅ MC 1.20.1 | ⚪ 待验证 |
+| Fabric | ✅ | ✅ 0.20.1 + MC 1.20.1 | ⚪ 待验证 |
+| Quilt | ✅ | ✅ 0.20.0-beta.9 + MC 1.20.1 | ⚪ 待验证 |
+| Forge | ✅ | ✅ 47.4.28 + MC 1.20.1 | ⚪ 待验证 |
+| NeoForge | ✅ | ✅ 21.1.264 + MC 1.21.1 | ⚪ 待验证 |
+
+「真实安装验证」指在本机空目录中跑完整流程（下载 → 校验 → processor → 验证 → 落盘），
+五次安装的产物都在仓库外的 `D:\mcxz\.test-game*` 目录中，可直接用启动器打开核对。
+**「启动器兼容验证」全空**——尚未在 HMCL / PCL 中实际识别与启动，不接受任何兼容性宣称。
 
 ## 文档索引
 
