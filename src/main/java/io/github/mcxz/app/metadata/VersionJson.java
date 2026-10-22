@@ -65,17 +65,31 @@ public record VersionJson(
     /**
      * One argument, which may be a bare string or a conditional object.
      *
-     * @param value the argument text (may contain launcher placeholders)
+     * <p>{@code value} is a list rather than a single string because the modern
+     * format allows a conditional object to carry a <em>group</em> of arguments
+     * that must be passed together:
+     * <pre>{@code
+     * {"rules": [{"action": "allow", "features": {"has_custom_resolution": true}}],
+     *  "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"]}
+     * }</pre>
+     * Real 1.20.1 metadata contains six such groups. Modelling the value as a
+     * single string would either drop them or fail the whole document.
+     *
+     * @param value one or more argument texts (may contain launcher placeholders)
      * @param rules when non-empty, the argument applies only if the rules match
      */
-    public record Argument(String value, List<Rule> rules) {
+    public record Argument(List<String> value, List<Rule> rules) {
         public Argument {
             Objects.requireNonNull(value, "value");
+            value = List.copyOf(value);
+            if (value.isEmpty()) {
+                throw new IllegalArgumentException("argument value must not be empty");
+            }
             rules = rules == null ? List.of() : List.copyOf(rules);
         }
 
         public static Argument plain(String value) {
-            return new Argument(value, List.of());
+            return new Argument(List.of(value), List.of());
         }
 
         public boolean applies(Rule.Platform platform, Rule.FeatureSet features) {
@@ -184,13 +198,45 @@ public record VersionJson(
             if (element.isTextual()) {
                 arguments.add(Argument.plain(element.asText()));
             } else if (element.isObject()) {
-                String value = MetadataMapper.requiredText(element, "value", what);
-                arguments.add(new Argument(value, Library.parseRules(element.get("rules"), what + "[].rules")));
+                List<String> values = parseArgumentValue(element.get("value"), what);
+                arguments.add(
+                        new Argument(values, Library.parseRules(element.get("rules"), what + "[].rules")));
             } else {
                 throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "元素既不是字符串也不是对象"));
             }
         }
         return arguments;
+    }
+
+    /**
+     * Reads an argument's {@code value}, which is either a string or an array of
+     * strings. An array is a group that must be passed together, so it is kept as
+     * a list and expanded by whoever builds the command line.
+     */
+    private static List<String> parseArgumentValue(JsonNode node, String what)
+            throws MetadataMapper.MetadataException {
+        if (node == null || node.isNull()) {
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "缺少 value"));
+        }
+        if (node.isTextual()) {
+            return List.of(node.asText());
+        }
+        if (!node.isArray()) {
+            throw new MetadataMapper.MetadataException(
+                    MetadataMapper.invalid(what, "字段 value 既不是字符串也不是数组"));
+        }
+        List<String> values = new ArrayList<>(node.size());
+        for (JsonNode element : node) {
+            if (!element.isTextual()) {
+                throw new MetadataMapper.MetadataException(
+                        MetadataMapper.invalid(what, "value 数组中包含非字符串元素"));
+            }
+            values.add(element.asText());
+        }
+        if (values.isEmpty()) {
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "value 数组为空"));
+        }
+        return values;
     }
 
     private static AssetIndex parseAssetIndex(JsonNode node) throws MetadataMapper.MetadataException {
