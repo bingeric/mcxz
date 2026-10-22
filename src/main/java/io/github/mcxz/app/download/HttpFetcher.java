@@ -23,6 +23,14 @@ public final class HttpFetcher {
     /** No metadata document in Minecraft's ecosystem is anywhere near this big. */
     private static final long MAX_BODY_BYTES = 32L * 1024 * 1024;
 
+    /**
+     * A loader installer jar is the largest object this class will ever pull into
+     * memory: Forge and NeoForge ship their install profile inside it, around 7 MB
+     * each. The cap is deliberately close to the real size so a mirror that starts
+     * streaming something huge is cut off rather than allowed to exhaust the heap.
+     */
+    private static final long MAX_INSTALLER_BYTES = 64L * 1024 * 1024;
+
     private final HttpClient client;
     private final Duration requestTimeout;
     private final String userAgent;
@@ -126,8 +134,91 @@ public final class HttpFetcher {
         }
     }
 
-    private static AppError errorForStatus(int status, URI uri) {
-        if (status == 404) {
+    /**
+     * Fetches {@code uri} into memory as bytes.
+     *
+     * <p>This exists for loader installers that carry their own metadata: Forge and
+     * NeoForge publish {@code install_profile.json} and {@code version.json} only
+     * inside the jar, with no text endpoint beside it. Reading the jar is reading
+     * metadata, not downloading a payload — the payload still goes through
+     * {@link DownloadEngine} so it lands verified on disk.
+     *
+     * <p>Never throws for network conditions; inspect {@link BytesResult#ok()}.
+     */
+    public BytesResult fetchBytes(URI uri) {
+        Objects.requireNonNull(uri, "uri");
+        if (!HttpClients.isSecure(uri)) {
+            return BytesResult.failed(new AppError(
+                    ErrorType.INTERNAL_ERROR,
+                    "拒绝使用非加密来源",
+                    "non-https URI: " + uri.getHost()), -1);
+        }
+        HttpRequest request = HttpRequest.newBuilder(uri)
+                .timeout(Duration.ofMinutes(2))
+                .header("User-Agent", userAgent)
+                .header("Accept", "application/java-archive, application/octet-stream, */*")
+                .GET()
+                .build();
+        try {
+            HttpResponse<byte[]> response =
+                    client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            byte[] body = response.body();
+            if (body.length > MAX_INSTALLER_BYTES) {
+                return BytesResult.failed(new AppError(
+                        ErrorType.HTTP_ERROR,
+                        "服务端返回的文件异常巨大",
+                        "body " + body.length + " bytes from " + uri.getHost()),
+                        response.statusCode());
+            }
+            int status = response.statusCode();
+            if (status != 200) {
+                return BytesResult.failed(errorForStatus(status, uri), status);
+            }
+            return BytesResult.of(body, status, response.uri());
+        } catch (java.net.http.HttpConnectTimeoutException e) {
+            return BytesResult.failed(new AppError(
+                    ErrorType.TIMEOUT, "连接 " + uri.getHost() + " 超时", "connect timeout", e), -1);
+        } catch (java.net.http.HttpTimeoutException e) {
+            return BytesResult.failed(new AppError(
+                    ErrorType.TIMEOUT, "从 " + uri.getHost() + " 读取超时", "request timeout", e), -1);
+        } catch (java.net.ConnectException e) {
+            return BytesResult.failed(new AppError(
+                    ErrorType.NETWORK_UNREACHABLE, "无法连接到 " + uri.getHost(),
+                    "connect refused/unreachable", e), -1);
+        } catch (java.io.IOException e) {
+            return BytesResult.failed(AppError.of(
+                    ErrorType.NETWORK_UNREACHABLE, "访问 " + uri.getHost() + " 失败", e), -1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return BytesResult.failed(new AppError(
+                    ErrorType.CANCELLED, "操作已中断", "interrupted during fetch", e), -1);
+        }
+    }
+
+    /**
+     * Result of a binary fetch.
+     *
+     * @param body the bytes, or {@code null} on failure
+     * @param error the failure, or {@code null} on success
+     * @param status the HTTP status, or -1 when the request never completed
+     * @param finalUri the URI actually read, after redirects
+     */
+    public record BytesResult(byte[] body, AppError error, int status, URI finalUri) {
+
+        public boolean ok() {
+            return error == null && body != null;
+        }
+
+        public static BytesResult of(byte[] body, int status, URI finalUri) {
+            return new BytesResult(body, null, status, finalUri);
+        }
+
+        public static BytesResult failed(AppError error, int status) {
+            return new BytesResult(null, error, status, null);
+        }
+    }
+
+    private static AppError errorForStatus(int status, URI uri) {        if (status == 404) {
             return new AppError(
                     ErrorType.NOT_FOUND,
                     "该版本或文件在 " + uri.getHost() + " 上不存在",

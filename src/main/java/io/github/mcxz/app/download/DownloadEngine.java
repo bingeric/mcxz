@@ -192,17 +192,31 @@ public final class DownloadEngine {
                     }
                 }));
             }
-            for (Future<?> future : futures) {
+            for (int index = 0; index < futures.size(); index++) {
+                ManagedFile file = unique.get(index);
                 try {
-                    future.get();
+                    futures.get(index).get();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     cancelled.set(true);
                     break;
                 } catch (java.util.concurrent.ExecutionException e) {
-                    // A worker threw outside the normal error path; treat it as an
-                    // internal failure rather than losing it.
-                    logger.error("下载线程异常：" + e.getCause().getClass().getSimpleName());
+                    // A worker threw outside the normal error path. Recording it is
+                    // mandatory: a file that vanishes from completed, skipped and
+                    // failures would leave BatchResult.ok() true for an install
+                    // that is missing a file, which is exactly the false success
+                    // the failure-safety rule forbids.
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    AppError error = new AppError(ErrorType.INTERNAL_ERROR,
+                            "下载线程异常",
+                            file.relativePath() + ": "
+                                    + cause.getClass().getSimpleName() + ": " + cause.getMessage(),
+                            cause);
+                    logger.error("下载线程异常：" + file.relativePath() + " / "
+                            + cause.getClass().getSimpleName());
+                    synchronized (completed) {
+                        failures.put(file.relativePath(), error);
+                    }
                 }
             }
         } finally {
@@ -248,7 +262,12 @@ public final class DownloadEngine {
             Map<String, DownloadTask> tasks,
             AtomicBoolean cancelled) {
 
-        DownloadTask task = tasks == null ? null : tasks.get(file.relativePath());
+        // Look the task up by the same key the caller used to build the map.
+        // Installer.createTasks() keys by deduplicationKey(), so looking up by
+        // relativePath() here would silently miss every task whose path contains
+        // uppercase characters (Windows launchers and some loader profiles do
+        // that), leaving progress and state reporting stuck at zero.
+        DownloadTask task = tasks == null ? null : tasks.get(file.deduplicationKey());
         Path target;
         try {
             target = gameDirectory.resolve(file.relativePath());
@@ -267,9 +286,7 @@ public final class DownloadEngine {
         // fast and also protects a user's existing files from needless rewrites.
         boolean targetExists = Files.exists(target);
         if (targetExists && verified(target, file.integrity())) {
-            if (task != null) {
-                task.transitionTo(TaskState.SUCCEEDED);
-            }
+            markSucceeded(task);
             return Outcome.skipped();
         }
 
@@ -277,9 +294,7 @@ public final class DownloadEngine {
             // A produced file (for example a patched jar) cannot be downloaded. If it
             // is not already present, that is a real failure, not something to skip.
             if (targetExists) {
-                if (task != null) {
-                    task.transitionTo(TaskState.SUCCEEDED);
-                }
+                markSucceeded(task);
                 return Outcome.skipped();
             }
             return fail(task, new AppError(
@@ -342,9 +357,7 @@ public final class DownloadEngine {
                         if (file.executable()) {
                             markExecutable(target);
                         }
-                        if (task != null) {
-                            task.transitionTo(TaskState.SUCCEEDED);
-                        }
+                        markSucceeded(task);
                         return Outcome.completed(outcome.bytes());
                     }
 
@@ -399,10 +412,17 @@ public final class DownloadEngine {
             return List.of(official);
         }
         List<URI> candidates = new ArrayList<>();
+        // Sort by declared priority rather than trusting collection order: a slower
+        // mirror registered earlier would otherwise win every race, and adding a
+        // new mirror would silently reorder existing ones.
+        List<DownloadSource> ordered = new ArrayList<>();
         for (DownloadSource source : resolver.allSources()) {
-            if (source.isOfficial()) {
-                continue;
+            if (!source.isOfficial()) {
+                ordered.add(source);
             }
+        }
+        ordered.sort(java.util.Comparator.comparingInt(DownloadSource::priority));
+        for (DownloadSource source : ordered) {
             Optional<URI> retargeted = resolver.retarget(official, source);
             if (retargeted.isPresent() && !candidates.contains(retargeted.get())) {
                 candidates.add(retargeted.get());
@@ -411,13 +431,53 @@ public final class DownloadEngine {
         if (!candidates.contains(official)) {
             candidates.add(official);
         }
+        if (resolver.preferOfficialFirst(official)) {
+            // A measured-slower mirror route must not be tried first just because a
+            // mirror is enabled. The source layer made this call, so the engine only
+            // applies the outcome: official here, mirrors as the fallback.
+            candidates.remove(official);
+            candidates.add(0, official);
+        }
         return candidates;
+    }
+
+    /**
+     * Marks a task succeeded from whatever state it is in.
+     *
+     * <p>A file that was already on disk never entered the running state, and a task
+     * that was never claimed is still {@code PENDING}. Enforcing the strict
+     * transition table here turned every already-present file of a resumed install
+     * into an {@code illegal transition PENDING -> SUCCEEDED} exception, which the
+     * batch then reported as a download-thread failure. The state machine exists to
+     * keep progress honest, not to reject a legitimate outcome, so the skip path
+     * walks the intermediate states instead of jumping.
+     */
+    private static void markSucceeded(DownloadTask task) {
+        if (task == null) {
+            return;
+        }
+        if (task.state() == TaskState.PENDING) {
+            task.transitionTo(TaskState.QUEUED);
+        }
+        if (task.state() == TaskState.QUEUED || task.state() == TaskState.RETRYING) {
+            task.transitionTo(TaskState.RUNNING);
+        }
+        if (task.state() == TaskState.RUNNING) {
+            task.transitionTo(TaskState.SUCCEEDED);
+        }
     }
 
     private Outcome fail(DownloadTask task, AppError error) {
         if (task != null) {
             task.reportError(error);
-            if (task.state() == TaskState.RUNNING || task.state() == TaskState.RETRYING) {
+            // A task can fail before it ever starts (an illegal plan path is caught
+            // before the fetch), so walk through the legal states rather than only
+            // handling the running case.
+            if (task.state() == TaskState.PENDING) {
+                task.transitionTo(TaskState.QUEUED);
+            }
+            if (task.state() == TaskState.QUEUED || task.state() == TaskState.RETRYING
+                    || task.state() == TaskState.RUNNING) {
                 task.transitionTo(TaskState.FAILED);
             }
         }

@@ -1,6 +1,7 @@
 package io.github.mcxz.app.loader.forge;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.github.mcxz.app.domain.FileIntegrity;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.metadata.MavenCoordinates;
 import io.github.mcxz.app.metadata.MetadataMapper;
@@ -30,6 +31,12 @@ import java.util.Map;
  * where the download path has to be derived from the Maven coordinates. Both are
  * parsed here because a caller always needs both at the same time.
  *
+ * <p>The flat shape is not uniform across loaders either: NeoForge's
+ * {@code install_profile.json} entries also carry a {@code downloads.artifact}
+ * block with {@code url}/{@code sha1}/{@code size}, while Forge 1.20.1's carry only
+ * {@code name}. The parser therefore reads the optional block and falls back to
+ * "coordinate only", which is the only shape both loaders agree on.
+ *
  * <h2>{@code data} values have three syntaxes</h2>
  *
  * <p>A processor placeholder such as {@code {MC_SLIM}} is bound to a string in
@@ -46,6 +53,15 @@ import java.util.Map;
  *
  * <p>Treating these three the same way is how an installer ends up passing a
  * checksum where a file path belongs, so they are modelled as distinct variants.
+ *
+ * <h2>{@code outputs} is an object, not a string</h2>
+ *
+ * <p>Measured on the real artifacts: Forge 1.20.1's jarsplitter processor declares
+ * {@code "outputs": {"{MC_SLIM}": "{MC_SLIM_SHA}", "{MC_EXTRA}": "{MC_EXTRA_SHA}"}}
+ * — a placeholder-to-placeholder map. Earlier Forge installers used a single
+ * string in a mini syntax ({@code "@{path=sha; path=sha}"}); both are accepted
+ * here because a silently dropped {@code outputs} block means the installer stops
+ * verifying anything at all.
  *
  * @param spec profile format version; {@code 0} is the pre-1.13 dialect, {@code 1} the modern one
  * @param minecraftVersion the Minecraft version this build installs on top of
@@ -85,8 +101,38 @@ public record InstallerProfile(
         return Map.copyOf(copy);
     }
 
-    /** One entry of {@code install_profile.json}'s {@code libraries} array. */
-    public record Library(MavenCoordinates.Coordinate coordinate) {
+    /**
+     * One entry of {@code install_profile.json}'s {@code libraries} array.
+     *
+     * <p>{@code integrity} is {@link FileIntegrity#UNKNOWN} when the profile only
+     * gave a {@code name} (Forge 1.20.1) — the installer still has to download it,
+     * it just cannot verify it.
+     *
+     * <p>{@code mavenBase} is the URL root the profile pointed at, with the
+     * coordinate's relative path stripped, so
+     * {@code MavenCoordinates.artifactUrl(mavenBase, coordinate)} reproduces the
+     * published URL. Empty when the profile gave no URL.
+     *
+     * @param coordinate the parsed coordinates, never null
+     * @param integrity size and/or sha1 when the profile published them
+     * @param mavenBase Maven root the artifact lives under, or empty
+     */
+    public record Library(MavenCoordinates.Coordinate coordinate, FileIntegrity integrity, String mavenBase) {
+
+        public Library {
+            integrity = integrity == null ? FileIntegrity.UNKNOWN : integrity;
+            mavenBase = mavenBase == null ? "" : mavenBase;
+        }
+
+        /** A library known only by its coordinates, as Forge 1.20.1 publishes them. */
+        public static Library ofCoordinates(MavenCoordinates.Coordinate coordinate) {
+            return new Library(coordinate, FileIntegrity.UNKNOWN, "");
+        }
+
+        /** Whether the profile told us where this artifact is published. */
+        public boolean hasMavenBase() {
+            return !mavenBase.isBlank();
+        }
     }
 
     /**
@@ -101,20 +147,20 @@ public record InstallerProfile(
      * @param jar Maven coordinates of the processor's main jar, or {@code null} when unparseable
      * @param classpath additional dependency coordinates
      * @param arguments raw argument templates, still containing {@code {PLACEHOLDER}}s
-     * @param outputs raw {@code outputs} expression, empty when the profile publishes none
+     * @param outputs placeholder-to-checksum-hint map, empty when the profile publishes none
      */
     public record Processor(
             List<String> sides,
             String jar,
             List<String> classpath,
             List<String> arguments,
-            String outputs) {
+            Map<String, String> outputs) {
 
         public Processor {
             sides = sides == null ? List.of() : List.copyOf(sides);
             classpath = classpath == null ? List.of() : List.copyOf(classpath);
             arguments = arguments == null ? List.of() : List.copyOf(arguments);
-            outputs = outputs == null ? "" : outputs;
+            outputs = outputs == null ? Map.of() : Map.copyOf(outputs);
         }
 
         /** Whether this processor runs for the client side. */
@@ -124,7 +170,7 @@ public record InstallerProfile(
 
         /** Whether the profile publishes output files for this processor. */
         public boolean hasOutputs() {
-            return !outputs.isBlank();
+            return !outputs.isEmpty();
         }
 
         public java.util.Optional<MavenCoordinates.Coordinate> jarCoordinate() {
@@ -173,21 +219,63 @@ public record InstallerProfile(
         }
         List<Library> libraries = new ArrayList<>();
         for (JsonNode entry : node) {
-            // The flat shape carries only "name"; a "downloads" block is tolerated
-            // because a few third-party profiles add one.
             String name = MetadataMapper.optionalText(entry, "name", "");
             if (name.isBlank()) {
+                // An unparseable coordinate is skipped here and reported by the
+                // caller, which can tell the user which library was dropped.
                 continue;
             }
-            java.util.Optional<MavenCoordinates.Coordinate> coordinate =
-                    parseOptional(name);
-            if (coordinate.isPresent()) {
-                libraries.add(new Library(coordinate.get()));
+            java.util.Optional<MavenCoordinates.Coordinate> coordinate = parseOptional(name);
+            if (coordinate.isEmpty()) {
+                continue;
             }
-            // An unparseable coordinate is skipped here and reported by the caller,
-            // which can tell the user which library was dropped.
+            libraries.add(new Library(
+                    coordinate.get(),
+                    readIntegrity(entry),
+                    readMavenBase(entry, coordinate.get())));
         }
         return libraries;
+    }
+
+    /**
+     * Reads the size/sha1 either from the {@code downloads.artifact} block
+     * (Mojang shape, used by NeoForge) or from flat sibling fields.
+     */
+    private static FileIntegrity readIntegrity(JsonNode entry) {
+        JsonNode artifact = entry.path("downloads").path("artifact");
+        JsonNode source = artifact.isObject() ? artifact : entry;
+        long size = MetadataMapper.optionalLong(source, "size", -1L);
+        String sha1 = MetadataMapper.normalizeHex(MetadataMapper.optionalText(source, "sha1", ""));
+        if (sha1.length() != 40) {
+            sha1 = "";
+        }
+        if (size < 0 && sha1.isEmpty()) {
+            return FileIntegrity.UNKNOWN;
+        }
+        return FileIntegrity.ofSha1(size, sha1);
+    }
+
+    /**
+     * Recovers the Maven root a library was published under by stripping the
+     * coordinate's relative path from the published URL.
+     */
+    private static String readMavenBase(JsonNode entry, MavenCoordinates.Coordinate coordinate) {
+        JsonNode artifact = entry.path("downloads").path("artifact");
+        JsonNode source = artifact.isObject() ? artifact : entry;
+        String url = MetadataMapper.optionalText(source, "url", "");
+        if (url.isBlank()) {
+            return "";
+        }
+        String path = coordinate.mavenPath();
+        int index = url.lastIndexOf('/' + path);
+        if (index < 0) {
+            // The URL does not end with the coordinate path: keep no base rather
+            // than invent one, and let the caller fall back to the default Maven
+            // root for that loader.
+            return "";
+        }
+        String base = url.substring(0, index + 1);
+        return base.endsWith("/") ? base : base + "/";
     }
 
     private static List<Processor> parseProcessors(JsonNode node)
@@ -206,9 +294,48 @@ public record InstallerProfile(
                     MetadataMapper.optionalText(entry, "jar", ""),
                     readStrings(entry.get("classpath")),
                     readStrings(entry.get("args")),
-                    MetadataMapper.optionalText(entry, "outputs", "")));
+                    readOutputs(entry.get("outputs"))));
         }
         return processors;
+    }
+
+    /**
+     * Reads a processor's {@code outputs}.
+     *
+     * <p>Two shapes exist in the wild: an object mapping a placeholder to a
+     * checksum hint ({@code {"{MC_SLIM}": "{MC_SLIM_SHA}"}}), and a single string in
+     * the legacy mini syntax ({@code "@{path=sha; path=sha}"}).
+     */
+    private static Map<String, String> readOutputs(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return Map.of();
+        }
+        Map<String, String> outputs = new LinkedHashMap<>();
+        if (node.isObject()) {
+            node.fields().forEachRemaining(entry -> {
+                if (entry.getValue().isTextual()) {
+                    outputs.put(entry.getKey().trim(), entry.getValue().asText().trim());
+                }
+            });
+            return outputs;
+        }
+        if (!node.isTextual()) {
+            return Map.of();
+        }
+        String raw = node.asText().trim();
+        if (raw.startsWith("@")) {
+            raw = raw.substring(1).trim();
+        }
+        if (raw.length() >= 2 && raw.startsWith("{") && raw.endsWith("}")) {
+            raw = raw.substring(1, raw.length() - 1);
+        }
+        for (String part : raw.split(";")) {
+            int equals = part.indexOf('=');
+            if (equals > 0) {
+                outputs.put(part.substring(0, equals).trim(), part.substring(equals + 1).trim());
+            }
+        }
+        return outputs;
     }
 
     private static Map<String, Map<String, String>> parseData(JsonNode node)
@@ -316,7 +443,7 @@ public record InstallerProfile(
         return List.copyOf(clients);
     }
 
-    /** Every library of this profile as {@code group:artifact:version[:classifier]}. */
+    /** Every library of this profile as its Maven path, for diagnostics. */
     public List<String> libraryNames() {
         List<String> names = new ArrayList<>(libraries.size());
         for (Library library : libraries) {

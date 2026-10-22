@@ -57,6 +57,29 @@ public interface SourceResolver {
     Optional<URI> retarget(URI absolute, DownloadSource source);
 
     /**
+     * Whether the vendor's own host should be tried <em>before</em> any mirror for
+     * this URL.
+     *
+     * <p>Mirrors are preferred by default: they are the reason an install works at
+     * all on networks where the vendor hosts are blocked. But a mirror is not
+     * automatically faster, and one measured route is dramatically slower — the
+     * BMCLAPI asset route answers with a redirect to a download node that served
+     * 2.5 files/s against 26.5 files/s from {@code resources.download.minecraft.net}
+     * on the same machine, with one failure in sixty. Asset objects are also the
+     * bulk of an install (thousands of small files), so putting that route first
+     * turns a two-minute download into a half-hour one.
+     *
+     * <p>Keeping this decision here rather than in the download engine means the
+     * engine still knows nothing about hosts.
+     *
+     * @param absolute an absolute URL taken from vendor metadata
+     * @return {@code true} when the official host should be tried first
+     */
+    default boolean preferOfficialFirst(URI absolute) {
+        return false;
+    }
+
+    /**
      * All sources this resolver knows about, in priority order.
      */
     List<DownloadSource> allSources();

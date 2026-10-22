@@ -17,8 +17,8 @@ import java.util.Objects;
  * Content-addressed staging area.
  *
  * <p>Downloads never write directly into the game directory. They land in
- * {@code <gameDir>/.mcxz-tmp/}, are verified there, and only then are moved into
- * place. A crash therefore leaves a half-written temp file, never a
+ * {@code <gameDir>/.mcxz-staging/}, are verified there, and only then are moved
+ * into place. A crash therefore leaves a half-written temp file, never a
  * half-written game file.
  */
 public final class StagingArea {

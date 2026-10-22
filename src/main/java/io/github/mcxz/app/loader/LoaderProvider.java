@@ -10,9 +10,22 @@ import java.util.List;
  *
  * <p>A provider answers two questions: <em>which loader versions exist for this
  * Minecraft version</em>, and <em>which files and steps turn a vanilla install
- * into a loader install</em>. It must not perform downloads itself and must not
- * know about mirrors — it returns URLs, and the source layer decides how to
- * resolve them.
+ * into a loader install</em>. It must not perform payload downloads itself and
+ * must not know about mirrors — it returns URLs, and the source layer decides how
+ * to resolve them.
+ *
+ * <h2>The one exception: metadata shipped inside an installer jar</h2>
+ *
+ * <p>Fabric and Quilt publish a profile JSON over plain HTTP. Forge and NeoForge
+ * do not: {@code install_profile.json} and {@code version.json} exist only
+ * <em>inside</em> the installer jar, and no text endpoint republishes them (the
+ * sibling files return 404). For those two loaders the installer is the metadata
+ * carrier, so {@link #prepare} reads it — once, into memory, verifying the
+ * publisher's {@code .sha1} first — and still lists the jar as a normal
+ * downloadable file, because the processors need it on disk afterwards.
+ *
+ * <p>That permission is narrow on purpose: read metadata out of it, never use it
+ * as a substitute for the download layer, never write it to disk from here.
  *
  * <p>Implementations are constructed once and must be safe to call from several
  * threads; in practice they are stateless beyond a shared HTTP client.

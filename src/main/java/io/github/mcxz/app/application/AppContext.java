@@ -65,7 +65,7 @@ public final class AppContext {
         if (logSink != null) {
             sinks.add(logSink);
         }
-        AppLogger logger = RedactingLogger.create(AppLogger.Level.INFO, List.of(), sinks);
+        AppLogger logger = RedactingLogger.create(AppLogger.Level.INFO, redactions(), sinks);
 
         SourceResolver resolver = mirrorEnabled
                 ? DefaultSourceResolver.withMirror()
@@ -90,6 +90,34 @@ public final class AppContext {
         AppService service = new AppService(metadata, loaders, planner, installer, logger);
         logger.info("MCXZ 启动，下载源：" + (mirrorEnabled ? "官方 + 已校验镜像" : "仅官方"));
         return new AppContext(logger, resolver, metadata, loaders, service);
+    }
+
+    /**
+     * Substrings that must never appear in a log line the user can copy.
+     *
+     * <p>The only sensitive value this application handles is the account name
+     * embedded in absolute paths: logs and crash reports get pasted into issues,
+     * and a home directory reveals the user's login name on every platform. There
+     * are no tokens or passwords to redact — authentication is a launcher's job,
+     * not an installer's — but listing the home path here also covers paths in
+     * stack traces, which is where it usually leaks.
+     */
+    private static List<String> redactions() {
+        List<String> values = new ArrayList<>();
+        String home = System.getProperty("user.home");
+        if (home != null && !home.isBlank() && home.length() > 3) {
+            values.add(home);
+            // Windows path separators are also logged with forward slashes once a
+            // Path is stringified against another Path.
+            if (home.indexOf('\\') >= 0) {
+                values.add(home.replace('\\', '/'));
+            }
+        }
+        String user = System.getProperty("user.name");
+        if (user != null && user.length() > 2 && !"root".equals(user) && !"user".equals(user)) {
+            values.add(user);
+        }
+        return List.copyOf(values);
     }
 
     /**

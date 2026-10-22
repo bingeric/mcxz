@@ -128,8 +128,10 @@ public final class DefaultSourceResolver implements SourceResolver {
             "bmcl-maven",
             "bmclapi2 /maven/net/neoforged/... returns 404; Forge under /maven/ does work",
             "assets-root",
-            "bmclapi2 /assets/ returns 404; the asset CDN route is "
-                    + "bmclapi2 /assets/{first2}/{rest}");
+            "bmclapi2 /assets/{first2}/{rest} answers 302 to a download node that returns 200; "
+                    + "measured 2.5 files/s and 1 failure in 60 against 26.5 files/s and 0 failures "
+                    + "on resources.download.minecraft.net from the same network, so the mirror is "
+                    + "the fallback and not the preferred host for asset objects");
 
     static {
         MIRROR_ROUTES.put("minecraft/manifest", "mc/game/version_manifest_v2.json");
@@ -350,6 +352,18 @@ public final class DefaultSourceResolver implements SourceResolver {
             }
         }
         return Optional.empty();
+    }
+
+    @Override
+    public boolean preferOfficialFirst(URI absolute) {
+        if (absolute == null) {
+            return false;
+        }
+        // Asset objects are the bulk of an install and the one route where the
+        // mirror measured an order of magnitude slower, so the vendor CDN wins
+        // that race. The mirror stays in the candidate list as a fallback for
+        // networks where the CDN is the blocked side.
+        return absolute.toString().startsWith("https://resources.download.minecraft.net/");
     }
 
     /**
