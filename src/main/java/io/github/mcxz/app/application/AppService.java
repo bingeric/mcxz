@@ -3,6 +3,7 @@ package io.github.mcxz.app.application;
 import io.github.mcxz.app.domain.AppError;
 import io.github.mcxz.app.domain.ErrorType;
 import io.github.mcxz.app.domain.InstallPlan;
+import io.github.mcxz.app.i18n.Messages;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.MinecraftVersion;
 import io.github.mcxz.app.domain.VersionType;
@@ -80,7 +81,7 @@ public final class AppService {
      * Lists loader versions that can be installed on a Minecraft version.
      *
      * <p>A loader with no builds for that game version is not an error: it
-     * returns an empty list, which the UI shows as "不可用".
+     * returns an empty list, which the UI shows as "unavailable".
      *
      * @param loader the loader; {@link LoaderId#VANILLA} yields an empty list
      * @throws AppServiceException when the loader's metadata cannot be reached
@@ -95,8 +96,7 @@ public final class AppService {
         LoaderProvider provider = loaders.find(loader).orElseThrow(() ->
                 new AppServiceException(new AppError(
                         ErrorType.NOT_FOUND,
-                        "该加载器暂不支持",
-                        loader.id() + " is not registered")));
+                        "err.loader.unsupported", loader.id() + " is not registered")));
         try {
             return provider.listVersions(minecraftVersion);
         } catch (IOException e) {
@@ -136,14 +136,15 @@ public final class AppService {
             if (versionJson.assetIndex() != null && versionJson.assetIndex().hasUrl()) {
                 assetIndex = metadata.loadAssetIndex(versionJson.assetIndex(), preferMirror);
             } else {
-                logger.warn("版本 " + minecraftVersion + " 没有资源索引，游戏内音效资源可能缺失");
+                logger.warn("Version " + minecraftVersion
+                + " has no asset index; in-game sound may be missing");
             }
 
             LoaderProvider provider = null;
             LoaderProvider.LoaderAddition addition = null;
             if (loader.isModLoader()) {
                 provider = loaders.find(loader).orElseThrow(() -> new AppServiceException(
-                        new AppError(ErrorType.NOT_FOUND, "该加载器暂不支持",
+                        new AppError(ErrorType.NOT_FOUND, "err.loader.unsupported",
                                 loader.id() + " is not registered")));
                 List<LoaderVersion> available = provider.listVersions(minecraftVersion);
                 String chosen = requireAvailableVersion(loader, minecraftVersion,
@@ -157,10 +158,12 @@ public final class AppService {
         } catch (MetadataService.MetadataFetchException e) {
             throw new AppServiceException(e.error());
         } catch (UnsupportedVersionException e) {
-            throw new AppServiceException(new AppError(
+            throw new AppServiceException(AppError.translated(
                     ErrorType.INCOMPATIBLE_VERSION,
-                    "该加载器版本不支持 Minecraft " + minecraftVersion,
-                    e.getMessage()));
+                    "err.loader.versionNotSupported",
+                    loader.displayName(),
+                    loaderVersion == null ? "" : loaderVersion,
+                    minecraftVersion));
         } catch (IOException e) {
             throw new AppServiceException(loaderError(loader, e));
         }
@@ -179,7 +182,7 @@ public final class AppService {
         if (available.isEmpty()) {
             throw new UnsupportedVersionException(loader.id(), minecraftVersion,
                     requested == null ? "" : requested,
-                    loader.displayName() + " 没有适用于 Minecraft " + minecraftVersion + " 的版本");
+                    Messages.english("err.loader.noVersionFor", loader.displayName(), minecraftVersion));
         }
         String wanted = requested == null ? "" : requested.trim();
         if (wanted.isEmpty()) {
@@ -193,7 +196,7 @@ public final class AppService {
             }
         }
         throw new UnsupportedVersionException(loader.id(), minecraftVersion, wanted,
-                loader.displayName() + " " + wanted + " 不支持 Minecraft " + minecraftVersion);
+                Messages.english("err.loader.versionNotSupported", loader.displayName(), wanted, minecraftVersion));
     }
 
     private MinecraftVersion findVersion(String id, boolean preferMirror)
@@ -206,7 +209,8 @@ public final class AppService {
         }
         throw new AppServiceException(new AppError(
                 ErrorType.NOT_FOUND,
-                "找不到 Minecraft 版本 " + id,
+                "err.loader.unknownVersion",
+                List.of(id),
                 "not present in the version manifest"));
     }
 
@@ -229,7 +233,7 @@ public final class AppService {
             InstallPlan plan,
             java.util.function.Consumer<InstallProgress> progress,
             java.util.concurrent.atomic.AtomicBoolean cancelled) {
-        logger.info("开始安装 " + plan.versionId() + " → " + plan.gameDirectory());
+        logger.info("Starting install of " + plan.versionId() + " into " + plan.gameDirectory());
         return installer.execute(plan, progress, cancelled);
     }
 
@@ -260,7 +264,8 @@ public final class AppService {
         }
         return new AppError(
                 ErrorType.NETWORK_UNREACHABLE,
-                "无法获取 " + loader.displayName() + " 的版本列表",
+                "err.loader.fetchFailed",
+                List.of(loader.displayName()),
                 cause.getClass().getSimpleName() + ": " + cause.getMessage(),
                 cause);
     }
@@ -270,7 +275,7 @@ public final class AppService {
         private final AppError error;
 
         AppServiceException(AppError error) {
-            super(error.message());
+            super(error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH));
             this.error = Objects.requireNonNull(error, "error");
         }
 

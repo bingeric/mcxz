@@ -97,6 +97,31 @@ public interface SourceResolver {
     }
 
     /**
+     * Whether a mirror must be tried before the vendor host, regardless of the
+     * per-route measurements in {@link #preferOfficialFirst}.
+     *
+     * <p>This is an explicit user choice, so it overrides the route policy: a
+     * user who picked "mirror first" because the official hosts are blocked at
+     * their network should not be sent to the official CDN first for assets
+     * because that route happens to be faster elsewhere.
+     */
+    default boolean preferMirrorFirst() {
+        return false;
+    }
+
+    /**
+     * The user-visible mode this resolver implements.
+     *
+     * <p>Exposed so the UI and the settings layer can round-trip one enum rather
+     * than maintain their own copy of these three rules.
+     */
+    default io.github.mcxz.app.domain.SourceMode mode() {
+        return useMirrors()
+                ? io.github.mcxz.app.domain.SourceMode.AUTO
+                : io.github.mcxz.app.domain.SourceMode.OFFICIAL_FIRST;
+    }
+
+    /**
      * A logical resource, independent of any host.
      *
      * @param group a coarse family such as {@code "minecraft"} or {@code "fabric"}

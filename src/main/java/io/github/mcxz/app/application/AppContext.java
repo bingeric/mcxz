@@ -58,21 +58,50 @@ public final class AppContext {
     }
 
     /**
+     * Builds a context with a single log sink.
+     *
+     * <p>A convenience overload kept because a lambda does not convert to a
+     * {@code Consumer<String>[]} — callers that pass one sink inline (the tests)
+     * would not compile against the varargs form alone.
+     */
+    public static AppContext create(
+            io.github.mcxz.app.domain.SourceMode sourceMode,
+            java.util.function.Consumer<String> logSink) {
+        java.util.function.Consumer<String> only = logSink;
+        return build(sourceMode, List.of(only == null ? line -> { } : only));
+    }
+
+    /**
      * Builds the default application context.
      *
-     * @param mirrorEnabled whether to prefer the mirror for verified routes
-     * @param logSink receives every formatted log line
+     * @param sourceMode how to order mirrors against the vendor's own hosts
+     * @param logSinks receives every formatted log line; typically the log pane and
+     *     the log file, which must show the identical text
      */
-    public static AppContext create(boolean mirrorEnabled, java.util.function.Consumer<String> logSink) {
+    @SafeVarargs
+    public static AppContext create(
+            io.github.mcxz.app.domain.SourceMode sourceMode,
+            java.util.function.Consumer<String>... logSinks) {
         List<java.util.function.Consumer<String>> sinks = new ArrayList<>();
-        if (logSink != null) {
-            sinks.add(logSink);
+        if (logSinks != null) {
+            for (java.util.function.Consumer<String> sink : logSinks) {
+                if (sink != null) {
+                    sinks.add(sink);
+                }
+            }
         }
+        return build(sourceMode, sinks);
+    }
+
+    private static AppContext build(
+            io.github.mcxz.app.domain.SourceMode sourceMode,
+            List<java.util.function.Consumer<String>> sinks) {
+        io.github.mcxz.app.domain.SourceMode mode = sourceMode == null
+                ? io.github.mcxz.app.domain.SourceMode.AUTO
+                : sourceMode;
         AppLogger logger = RedactingLogger.create(AppLogger.Level.INFO, redactions(), sinks);
 
-        SourceResolver resolver = mirrorEnabled
-                ? DefaultSourceResolver.withMirror()
-                : DefaultSourceResolver.officialOnly();
+        SourceResolver resolver = DefaultSourceResolver.forMode(mode);
 
         HttpFetcher fetcher = HttpFetcher.create(USER_AGENT);
         MetadataService metadata = new MetadataService(resolver, fetcher, logger);
@@ -100,7 +129,7 @@ public final class AppContext {
         Installer installer = new Installer(engine, processRunner, logger);
 
         AppService service = new AppService(metadata, loaders, planner, installer, logger);
-        logger.info("MCXZ 启动，下载源：" + (mirrorEnabled ? "官方 + 已校验镜像" : "仅官方"));
+        logger.info("MCXZ starting, download source mode: " + mode.name());
         return new AppContext(logger, resolver, metadata, loaders, service);
     }
 
@@ -133,6 +162,32 @@ public final class AppContext {
     }
 
     /**
+     * The sources registered for a kind, ordered the way the user asked for.
+     *
+     * <p>The catalogue is registered official-first, which is right for
+     * {@code AUTO} and for "official first", but a user who chose "mirror first"
+     * because the vendor hosts are blocked must not wait for every official host
+     * to time out before the mirror is reached.
+     */
+    private static List<io.github.mcxz.app.domain.DownloadSource> orderedSources(
+            SourceResolver resolver, io.github.mcxz.app.domain.ResourceKind kind) {
+        List<io.github.mcxz.app.domain.DownloadSource> sources =
+                new ArrayList<>(resolver.sourcesFor(kind));
+        if (resolver instanceof DefaultSourceResolver standard && standard.preferMirrorFirst()) {
+            List<io.github.mcxz.app.domain.DownloadSource> mirrors = new ArrayList<>();
+            List<io.github.mcxz.app.domain.DownloadSource> official = new ArrayList<>();
+            for (io.github.mcxz.app.domain.DownloadSource source : sources) {
+                (source.isOfficial() ? official : mirrors).add(source);
+            }
+            mirrors.sort(java.util.Comparator.comparingInt(
+                    io.github.mcxz.app.domain.DownloadSource::priority));
+            mirrors.addAll(official);
+            return mirrors;
+        }
+        return sources;
+    }
+
+    /**
      * Builds the metadata source for a loader.
      *
      * <p>The provider only receives a list of candidate roots; the decision of
@@ -144,7 +199,7 @@ public final class AppContext {
         return relativePath -> {
             List<URI> endpoints = new ArrayList<>();
             for (io.github.mcxz.app.domain.DownloadSource source
-                    : resolver.sourcesFor(io.github.mcxz.app.domain.ResourceKind.LOADER_METADATA)) {
+                    : orderedSources(resolver, io.github.mcxz.app.domain.ResourceKind.LOADER_METADATA)) {
                 resolver.resolve(
                                 io.github.mcxz.app.domain.ResourceKind.LOADER_METADATA,
                                 source,
@@ -172,7 +227,7 @@ public final class AppContext {
         return relativePath -> {
             List<URI> endpoints = new ArrayList<>();
             for (io.github.mcxz.app.domain.DownloadSource source
-                    : resolver.sourcesFor(io.github.mcxz.app.domain.ResourceKind.LOADER_INSTALLER)) {
+                    : orderedSources(resolver, io.github.mcxz.app.domain.ResourceKind.LOADER_INSTALLER)) {
                 resolver.resolve(
                                 io.github.mcxz.app.domain.ResourceKind.LOADER_INSTALLER,
                                 source,
@@ -191,6 +246,21 @@ public final class AppContext {
         return logger;
     }
 
+    /**
+     * Re-points the shared resolver at a new mode.
+     *
+     * <p>Every layer holds this same instance, so one call changes metadata
+     * fetching, payload downloads and loader Maven lookups together. Doing it any
+     * other way would leave one of the three on the previous policy.
+     */
+    public void setSourceMode(io.github.mcxz.app.domain.SourceMode mode) {
+        if (resolver instanceof DefaultSourceResolver standard) {
+            standard.setMode(mode);
+        }
+        logger.info("Download source mode is now " + mode.name());
+    }
+
+    /** The resolver in use, for layers that need its policy rather than a URL. */
     public SourceResolver resolver() {
         return resolver;
     }

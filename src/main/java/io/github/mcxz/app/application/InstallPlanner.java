@@ -4,6 +4,7 @@ import io.github.mcxz.app.domain.FileIntegrity;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.ManagedFile;
+import io.github.mcxz.app.domain.Note;
 import io.github.mcxz.app.loader.LoaderProvider;
 import io.github.mcxz.app.loader.vanilla.VanillaFileCollector;
 import io.github.mcxz.app.metadata.AssetIndexFile;
@@ -59,7 +60,7 @@ public final class InstallPlanner {
      * @param plan the install plan
      * @param warnings non-fatal observations to surface to the user
      */
-    public record Planned(InstallPlan plan, List<String> warnings) {
+    public record Planned(InstallPlan plan, List<Note> warnings) {
         public Planned {
             Objects.requireNonNull(plan, "plan");
             warnings = List.copyOf(warnings);
@@ -101,7 +102,7 @@ public final class InstallPlanner {
                     + " does not match the requested version " + vanillaVersion);
         }
 
-        List<String> warnings = new ArrayList<>();
+        List<Note> warnings = new ArrayList<>();
         VanillaFileCollector.Collected vanilla = new VanillaFileCollector(platform, features)
                 .collect(vanillaJson, assetIndex, vanillaRawJson);
         warnings.addAll(vanilla.warnings());
@@ -120,7 +121,7 @@ public final class InstallPlanner {
         steps.add(new InstallPlan.WriteTextStep(
                 VanillaFileCollector.versionJsonPath(vanillaJson.id()),
                 vanillaRawJson,
-                "写入原版版本配置 " + vanillaJson.id()));
+                Note.of("step.writeVanillaJson", vanillaJson.id())));
 
         int requiredJava = vanilla.requiredJavaMajor();
 
@@ -138,7 +139,7 @@ public final class InstallPlanner {
                 // Two different things under one id would make the launcher pick
                 // one at random, and would let a loader install overwrite the
                 // vanilla install the user may still want.
-                warnings.add("加载器版本 id 与原版相同（" + versionId + "），可能覆盖已有安装");
+                warnings.add(Note.of("note.loader.sameVersionId", versionId));
             }
         }
 

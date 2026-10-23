@@ -136,14 +136,14 @@ public final class LoaderSupport {
             com.fasterxml.jackson.databind.JsonNode parsed =
                     io.github.mcxz.app.metadata.MetadataMapper.readTree(profileJson, "profile");
             if (!(parsed instanceof com.fasterxml.jackson.databind.node.ObjectNode node)) {
-                throw new java.io.IOException("启动配置不是 JSON 对象");
+                throw new java.io.IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.notObjectDetail"));
             }
             node.put("id", versionId);
             return io.github.mcxz.app.metadata.MetadataMapper.mapper()
                     .writeValueAsString(node);
         } catch (io.github.mcxz.app.metadata.MetadataMapper.MetadataException
                 | com.fasterxml.jackson.core.JsonProcessingException e) {
-            throw new java.io.IOException("无法规范化启动配置", e);
+            throw new java.io.IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.normalizeFailed"), e);
         }
     }
 

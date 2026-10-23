@@ -24,7 +24,7 @@ public record InstallResult(
         String versionId,
         Path gameDirectory,
         int fileCount,
-        List<String> warnings,
+        List<Note> warnings,
         AppError error) {
 
     public InstallResult {
@@ -46,7 +46,7 @@ public record InstallResult(
     }
 
     public static InstallResult success(
-            String versionId, Path gameDirectory, int fileCount, List<String> warnings) {
+            String versionId, Path gameDirectory, int fileCount, List<Note> warnings) {
         return new InstallResult(true, versionId, gameDirectory, fileCount, warnings, null);
     }
 
@@ -54,7 +54,7 @@ public record InstallResult(
         return new InstallResult(false, null, null, 0, List.of(), error);
     }
 
-    public static InstallResult failure(AppError error, List<String> warnings) {
+    public static InstallResult failure(AppError error, List<Note> warnings) {
         return new InstallResult(false, null, null, 0, warnings, error);
     }
 }

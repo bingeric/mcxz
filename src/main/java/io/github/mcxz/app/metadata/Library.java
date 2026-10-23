@@ -82,7 +82,7 @@ public record Library(
      */
     public static Library parse(JsonNode node) throws MetadataMapper.MetadataException {
         if (!node.isObject()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("libraries[]", "元素不是对象"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("libraries[]", "err.library.elementNotObject"));
         }
         String name = MetadataMapper.requiredText(node, "name", "libraries[]");
         Downloads downloads = parseDownloads(node);
@@ -131,12 +131,12 @@ public record Library(
             return List.of();
         }
         if (!rulesNode.isArray()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "不是数组"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "err.library.rulesNotArray"));
         }
         List<Rule> rules = new ArrayList<>(rulesNode.size());
         for (JsonNode ruleNode : rulesNode) {
             if (!ruleNode.isObject()) {
-                throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "元素不是对象"));
+                throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "err.library.elementNotObject"));
             }
             String action = MetadataMapper.requiredText(ruleNode, "action", what);
             Rule.OsConstraint os = null;

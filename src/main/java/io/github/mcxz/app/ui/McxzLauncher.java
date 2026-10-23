@@ -41,13 +41,32 @@ public final class McxzLauncher {
 
         @Override
         public void start(Stage stage) {
-            AppContext context = AppContext.create(true, null);
-            MainController controller = new MainController(context);
+            // Apply the saved settings before anything renders. Doing it later
+            // means the first frame is drawn in the wrong language and the title
+            // visibly flips a moment after the window appears.
+            io.github.mcxz.app.runtime.UserConfig config =
+                    io.github.mcxz.app.runtime.UserConfig.open();
+            io.github.mcxz.app.i18n.Messages.setLocale(
+                    io.github.mcxz.app.i18n.Messages.fromTag(
+                            config.get(io.github.mcxz.app.runtime.UserConfig.KEY_LANGUAGE, "auto")));
+
+            // Both sinks are wired before anything can log. The UI sink buffers
+            // until the controller exists; the file sink writes from the first line,
+            // so a crash before the window appears still leaves a trace on disk.
+            LogStream uiLog = new LogStream();
+            java.util.function.Consumer<String> fileLog =
+                    io.github.mcxz.app.logging.LogFiles.sink(
+                            io.github.mcxz.app.runtime.UserConfig.defaultDirectory()
+                                    .resolve("logs"));
+
+            AppContext context = AppContext.create(sourceMode(config), uiLog, fileLog);
+            MainController controller = new MainController(context, config);
+            uiLog.attach(controller::appendLogLine);
 
             Scene scene = new Scene(controller.root(), WINDOW_WIDTH, WINDOW_HEIGHT);
             loadStylesheet(scene);
 
-            stage.setTitle("MCXZ — Minecraft 安装器");
+            stage.setTitle(io.github.mcxz.app.i18n.Messages.get("app.title"));
             stage.setScene(scene);
             stage.setMinWidth(MIN_WIDTH);
             stage.setMinHeight(MIN_HEIGHT);
@@ -61,6 +80,20 @@ public final class McxzLauncher {
             stage.show();
 
             controller.start();
+        }
+
+        /**
+         * The download-source mode saved in the settings, defaulting to auto.
+         *
+         * <p>Kept here rather than inside the controller because the mode decides
+         * the whole wiring of the source layer, which is built once at start-up.
+         * Changing it takes effect on the next launch, and the UI says so next to
+         * the selector.
+         */
+        private static io.github.mcxz.app.domain.SourceMode sourceMode(
+                io.github.mcxz.app.runtime.UserConfig config) {
+            return io.github.mcxz.app.domain.SourceMode.fromName(
+                    config.get(io.github.mcxz.app.runtime.UserConfig.KEY_SOURCE, "AUTO"));
         }
 
         /** Shrinks the opening window when the usable screen area is smaller. */

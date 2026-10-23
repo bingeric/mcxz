@@ -9,18 +9,18 @@ package io.github.mcxz.app.domain;
  * {@link #VANILLA} rather than testing {@code == null}.
  */
 public enum LoaderId {
-    VANILLA("vanilla", "原版"),
-    FABRIC("fabric", "Fabric"),
-    QUILT("quilt", "Quilt"),
-    FORGE("forge", "Forge"),
-    NEOFORGE("neoforge", "NeoForge");
+    VANILLA("vanilla", "loader.vanilla"),
+    FABRIC("fabric", "loader.fabric"),
+    QUILT("quilt", "loader.quilt"),
+    FORGE("forge", "loader.forge"),
+    NEOFORGE("neoforge", "loader.neoforge");
 
     private final String id;
-    private final String displayName;
+    private final String nameKey;
 
-    LoaderId(String id, String displayName) {
+    LoaderId(String id, String nameKey) {
         this.id = id;
-        this.displayName = displayName;
+        this.nameKey = nameKey;
     }
 
     /** Stable machine-readable identifier, used in logs and settings files. */
@@ -28,9 +28,14 @@ public enum LoaderId {
         return id;
     }
 
-    /** Human-readable name for the UI. */
+    /** Resource key of the human-readable name, resolved at display time. */
+    public String nameKey() {
+        return nameKey;
+    }
+
+    /** Human-readable name in the UI's current language. */
     public String displayName() {
-        return displayName;
+        return io.github.mcxz.app.i18n.Messages.get(nameKey);
     }
 
     /** True when installing this id actually installs a mod loader. */

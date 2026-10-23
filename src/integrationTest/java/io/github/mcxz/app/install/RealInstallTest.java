@@ -76,7 +76,7 @@ class RealInstallTest {
         String wantedLoaderVersion = loaderVersion();
 
         List<String> log = new ArrayList<>();
-        AppContext context = AppContext.create(true, line -> {
+        AppContext context = AppContext.create(io.github.mcxz.app.domain.SourceMode.AUTO, line -> {
             synchronized (log) {
                 log.add(line);
             }
@@ -87,7 +87,7 @@ class RealInstallTest {
         try {
             planned = service.plan(target, minecraftVersion, loader, wantedLoaderVersion, true);
         } catch (AppService.AppServiceException e) {
-            throw new AssertionError("规划失败: " + e.error().message()
+            throw new AssertionError("规划失败: " + e.error().describe(io.github.mcxz.app.i18n.Messages.ENGLISH)
                     + " / " + e.error().detail(), e);
         }
         assertNotNull(planned.plan());
@@ -100,8 +100,8 @@ class RealInstallTest {
         System.out.println("[install] downloadBytes = " + planned.plan().totalDownloadBytes());
         System.out.println("[install] steps         = " + planned.plan().steps().size());
         System.out.println("[install] java          = " + planned.plan().requiredJavaMajor());
-        for (String warning : planned.warnings()) {
-            System.out.println("[install] warning: " + warning);
+        for (io.github.mcxz.app.domain.Note warning : planned.warnings()) {
+            System.out.println("[install] warning: " + warning.describe());
         }
 
         AtomicInteger progressUpdates = new AtomicInteger();
@@ -118,16 +118,16 @@ class RealInstallTest {
                 + " progressUpdates=" + progressUpdates.get());
         if (outcome.error() != null) {
             System.out.println("[install] error=" + outcome.error().type() + " / "
-                    + outcome.error().message() + " / " + outcome.error().detail());
+                    + outcome.error().describe(io.github.mcxz.app.i18n.Messages.ENGLISH) + " / " + outcome.error().detail());
         }
-        for (String warning : outcome.warnings()) {
-            System.out.println("[install] warning: " + warning);
+        for (io.github.mcxz.app.domain.Note warning : outcome.warnings()) {
+            System.out.println("[install] warning: " + warning.describe());
         }
 
         if (!outcome.ok()) {
             dumpTail(log);
             throw new AssertionError("安装失败: "
-                    + (outcome.error() == null ? "未知" : outcome.error().message())
+                    + (outcome.error() == null ? "未知" : outcome.error().describe(io.github.mcxz.app.i18n.Messages.ENGLISH))
                     + (outcome.error() == null ? "" : " / " + outcome.error().detail()));
         }
 
@@ -157,8 +157,8 @@ class RealInstallTest {
                 "临时目录未被清理: " + target.resolve(".mcxz-staging"));
 
         StringBuilder sb = new StringBuilder();
-        for (String line : outcome.warnings()) {
-            sb.append(line).append('\n');
+        for (io.github.mcxz.app.domain.Note line : outcome.warnings()) {
+            sb.append(line.describe()).append('\n');
         }
         System.out.println("[install] RESULT ok versionId=" + versionId
                 + " java=" + planned.plan().requiredJavaMajor()

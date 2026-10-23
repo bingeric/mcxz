@@ -84,10 +84,10 @@ public final class QuiltLoaderProvider implements LoaderProvider {
         try {
             root = MetadataMapper.readTree(body, "Quilt loader list");
         } catch (MetadataMapper.MetadataException e) {
-            throw new IOException("Quilt 加载器版本列表不是合法 JSON", e);
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.versionsNotJson", "Quilt"), e);
         }
         if (!root.isArray()) {
-            throw new IOException("Quilt 加载器版本列表格式异常：期望数组");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.versionsNotArray", "Quilt"));
         }
         List<LoaderVersion> versions = new ArrayList<>();
         for (JsonNode entry : root) {
@@ -121,26 +121,25 @@ public final class QuiltLoaderProvider implements LoaderProvider {
         try {
             root = MetadataMapper.readTree(body, "Quilt profile");
         } catch (MetadataMapper.MetadataException e) {
-            throw new IOException("Quilt 启动配置不是合法 JSON", e);
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.notJson", "Quilt"), e);
         }
         if (!root.isObject()) {
-            throw new IOException("Quilt 启动配置格式异常：期望对象");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.notObject", "Quilt"));
         }
         String inherits = MetadataMapper.optionalText(root, "inheritsFrom", "");
         if (inherits.isBlank()) {
-            throw new IOException("Quilt 启动配置缺少 inheritsFrom，无法叠加到原版");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.noInheritsFrom", "Quilt"));
         }
         if (!inherits.equals(minecraftVersion)) {
-            throw new IOException("Quilt 启动配置针对的是 " + inherits
-                    + "，与请求的 " + minecraftVersion + " 不一致");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.mcMismatch", "Quilt", inherits, minecraftVersion));
         }
         String mainClass = MetadataMapper.optionalText(root, "mainClass", "");
         if (mainClass.isBlank()) {
-            throw new IOException("Quilt 启动配置缺少 mainClass");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.noMainClass", "Quilt"));
         }
 
         ProfileLibraries.Result libraries =
-                ProfileLibraries.read(root.get("libraries"), "Quilt 启动配置");
+                ProfileLibraries.read(root.get("libraries"), "the Quilt launch configuration");
         List<ManagedFile> files = new ArrayList<>(libraries.files());
 
         String profileText = io.github.mcxz.app.loader.LoaderSupport
@@ -148,7 +147,7 @@ public final class QuiltLoaderProvider implements LoaderProvider {
         List<InstallPlan.InstallStep> steps = List.of(new InstallPlan.WriteTextStep(
                 "versions/" + versionId + "/" + versionId + ".json",
                 profileText,
-                "写入 Quilt 启动配置"));
+                io.github.mcxz.app.domain.Note.of("step.writeLoaderJson", "Quilt")));
 
         return new LoaderAddition(files, steps, 0);
     }

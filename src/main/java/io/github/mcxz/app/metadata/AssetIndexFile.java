@@ -89,7 +89,7 @@ public record AssetIndexFile(
         JsonNode root = MetadataMapper.readTree(json, "asset index");
         if (!root.isObject()) {
             throw new MetadataMapper.MetadataException(
-                    MetadataMapper.invalid("asset index", "根节点不是对象"));
+                    MetadataMapper.invalid("asset index", "err.assetindex.rootNotObject"));
         }
         String id = MetadataMapper.optionalText(root, "id", fallbackId);
         if (id.isBlank()) {
@@ -97,7 +97,7 @@ public record AssetIndexFile(
         }
         if (id.isBlank()) {
             throw new MetadataMapper.MetadataException(
-                    MetadataMapper.invalid("asset index", "缺少 id"));
+                    MetadataMapper.invalid("asset index", "err.assetindex.missingId"));
         }
         boolean virtual = MetadataMapper.optionalBoolean(root, "virtual", false);
         boolean mapToResources = MetadataMapper.optionalBoolean(root, "map_to_resources", false);
@@ -112,7 +112,7 @@ public record AssetIndexFile(
                 if (!value.isObject()) {
                     throw new MetadataMapper.MetadataException(
                             MetadataMapper.invalid("asset index",
-                                    "objects." + entry.getKey() + " 不是对象"));
+                                    "err.assetindex.elementNotObject", "objects." + entry.getKey()));
                 }
                 String hash = MetadataMapper.normalizeHex(
                         MetadataMapper.requiredText(value, "hash", "asset index"));

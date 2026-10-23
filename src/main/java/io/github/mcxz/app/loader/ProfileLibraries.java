@@ -3,6 +3,7 @@ package io.github.mcxz.app.loader;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.mcxz.app.domain.FileIntegrity;
 import io.github.mcxz.app.domain.ManagedFile;
+import io.github.mcxz.app.domain.Note;
 import io.github.mcxz.app.metadata.MavenCoordinates;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,7 +35,7 @@ public final class ProfileLibraries {
      * @param files one file per library, in document order
      * @param warnings entries that had to be skipped or completed lossily
      */
-    public record Result(List<ManagedFile> files, List<String> warnings) {
+    public record Result(List<ManagedFile> files, List<Note> warnings) {
         public Result {
             files = List.copyOf(files);
             warnings = List.copyOf(warnings);
@@ -49,12 +50,12 @@ public final class ProfileLibraries {
      */
     public static Result read(JsonNode librariesNode, String what) {
         List<ManagedFile> files = new ArrayList<>();
-        List<String> warnings = new ArrayList<>();
+        List<Note> warnings = new ArrayList<>();
         if (librariesNode == null || librariesNode.isNull()) {
             return new Result(files, warnings);
         }
         if (!librariesNode.isArray()) {
-            warnings.add(what + " 的 libraries 不是数组，已忽略");
+            warnings.add(Note.of("err.profile.librariesNotArray", what));
             return new Result(files, warnings);
         }
         List<String> seen = new ArrayList<>();
@@ -62,12 +63,12 @@ public final class ProfileLibraries {
         for (JsonNode entry : librariesNode) {
             index++;
             if (!entry.isObject()) {
-                warnings.add(what + " 的第 " + index + " 个库不是对象，已跳过");
+                warnings.add(Note.of("err.profile.libraryNotObject", index, what));
                 continue;
             }
             JsonNode nameNode = entry.get("name");
             if (nameNode == null || !nameNode.isTextual() || nameNode.asText().isBlank()) {
-                warnings.add(what + " 的第 " + index + " 个库缺少 name，已跳过");
+                warnings.add(Note.of("err.profile.libraryNoName", index, what));
                 continue;
             }
             String name = nameNode.asText();
@@ -75,7 +76,7 @@ public final class ProfileLibraries {
             try {
                 coordinate = MavenCoordinates.parse(name);
             } catch (IllegalArgumentException e) {
-                warnings.add(what + " 中的库坐标无法解析，已跳过：" + name);
+                warnings.add(Note.of("err.profile.coordinateInvalid", what, name));
                 continue;
             }
             if (isNativeClassifier(coordinate)) {
@@ -87,7 +88,7 @@ public final class ProfileLibraries {
             JsonNode urlNode = entry.get("url");
             String mavenBase = urlNode != null && urlNode.isTextual() ? urlNode.asText().trim() : "";
             if (mavenBase.isBlank()) {
-                warnings.add(what + " 中的库 " + name + " 没有仓库地址，已跳过");
+                warnings.add(Note.of("err.profile.libraryNoRepository", name, what));
                 continue;
             }
             String key = coordinate.mavenPath().toLowerCase(java.util.Locale.ROOT);

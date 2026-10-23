@@ -191,7 +191,7 @@ public record InstallerProfile(
         JsonNode root = MetadataMapper.readTree(json, "Forge/NeoForge install_profile.json");
         if (!root.isObject()) {
             throw new MetadataMapper.MetadataException(
-                    MetadataMapper.invalid("install_profile.json", "期望一个 JSON 对象"));
+                    MetadataMapper.invalid("install_profile.json", "err.installer.profileRoot"));
         }
         List<Library> libraries = parseLibraries(root.get("libraries"));
         List<Processor> processors = parseProcessors(root.get("processors"));
@@ -215,7 +215,7 @@ public record InstallerProfile(
         }
         if (!node.isArray()) {
             throw new MetadataMapper.MetadataException(
-                    MetadataMapper.invalid("install_profile.json", "libraries 不是数组"));
+                    MetadataMapper.invalid("install_profile.json", "err.installer.profileLibrariesNotArray"));
         }
         List<Library> libraries = new ArrayList<>();
         for (JsonNode entry : node) {
@@ -285,7 +285,7 @@ public record InstallerProfile(
         }
         if (!node.isArray()) {
             throw new MetadataMapper.MetadataException(
-                    MetadataMapper.invalid("install_profile.json", "processors 不是数组"));
+                    MetadataMapper.invalid("install_profile.json", "err.installer.profileProcessors"));
         }
         List<Processor> processors = new ArrayList<>();
         for (JsonNode entry : node) {
@@ -345,7 +345,7 @@ public record InstallerProfile(
         }
         if (!node.isObject()) {
             throw new MetadataMapper.MetadataException(
-                    MetadataMapper.invalid("install_profile.json", "data 不是对象"));
+                    MetadataMapper.invalid("install_profile.json", "err.installer.profileData"));
         }
         Map<String, Map<String, String>> data = new LinkedHashMap<>();
         node.fields().forEachRemaining(entry -> {

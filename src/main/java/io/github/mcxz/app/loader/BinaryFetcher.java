@@ -77,10 +77,10 @@ public interface BinaryFetcher {
                 return result.body();
             }
             AppError error = result.error() == null
-                    ? new AppError(ErrorType.INTERNAL_ERROR, "无法获取加载器安装包", uri.toString(), null)
+                    ? new AppError(ErrorType.INTERNAL_ERROR, "err.binary.fetchFailed", uri.toString(), null)
                     : result.error();
             throw new MetadataFetcher.MetadataIOException(
-                    error.message() + " (" + uri + ")", error);
+                    error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH) + " (" + uri + ")", error);
         };
     }
 
@@ -129,7 +129,7 @@ public interface BinaryFetcher {
         if (candidates == null || candidates.isEmpty()) {
             throw new MetadataFetcher.MetadataIOException(
                     "no candidate for installer jar",
-                    new AppError(ErrorType.NOT_FOUND, "找不到可用的加载器安装包来源", "", null));
+                    new AppError(ErrorType.NOT_FOUND, "err.binary.noSource", "", null));
         }
         if (candidates.size() == 1) {
             return fetch(candidates.get(0));
@@ -184,7 +184,7 @@ public interface BinaryFetcher {
             Thread.currentThread().interrupt();
             throw new MetadataFetcher.MetadataIOException(
                     "interrupted while fetching installer jar",
-                    new AppError(ErrorType.CANCELLED, "操作已中断", "interrupted during fetch", e));
+                    new AppError(ErrorType.CANCELLED, "err.cancelled", "interrupted during fetch", e));
         }
 
         if (pending == 0 && last != null) {
@@ -195,7 +195,7 @@ public interface BinaryFetcher {
         throw new MetadataFetcher.MetadataIOException(
                 "no candidate answered within " + timeout.toSeconds() + " s: " + candidates,
                 new AppError(ErrorType.TIMEOUT,
-                        "加载器安装包下载超时",
+                        "err.binary.timeout",
                         candidates.toString()));
     }
 

@@ -11,11 +11,30 @@ import io.github.mcxz.app.domain.DownloadTask;
 import io.github.mcxz.app.domain.ErrorType;
 import io.github.mcxz.app.domain.ManagedFile;
 import io.github.mcxz.app.domain.TaskState;
+import io.github.mcxz.app.i18n.Messages;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class InstallProgressTest {
+
+    /**
+     * The summary line is rendered in the active UI language, so the expected
+     * strings are read from the bundle instead of being hard-coded. Pinning the
+     * locale here also keeps this suite independent of whatever language another
+     * test left behind, because Messages.setLocale is global state.
+     */
+    @BeforeEach
+    void useChinese() {
+        Messages.setLocale(Messages.CHINESE);
+    }
+
+    @AfterEach
+    void restoreEnglish() {
+        Messages.setLocale(Messages.ENGLISH);
+    }
 
     private static DownloadTask runningTask(String id, long done, long total) {
         DownloadTask task = new DownloadTask(id,
@@ -128,7 +147,7 @@ class InstallProgressTest {
 
         String line = progress.summaryLine();
 
-        assertTrue(line.contains("下载文件"), line);
+        assertTrue(line.contains(Messages.get("phase.downloading")), line);
         assertTrue(line.contains("50%"), line);
         assertTrue(line.contains("512 B"), line);
         assertTrue(line.contains("1.0 KB"), line);
@@ -140,7 +159,7 @@ class InstallProgressTest {
         InstallProgress failed = new InstallProgress(InstallProgress.Phase.FAILED, 10, 20, 1, 2,
                 "", "", new AppError(ErrorType.NETWORK_UNREACHABLE, "no route"));
 
-        assertEquals("安装失败", failed.summaryLine());
+        assertEquals(Messages.get("phase.failed"), failed.summaryLine());
     }
 
     @Test
@@ -158,7 +177,7 @@ class InstallProgressTest {
     @DisplayName("withError moves the phase to failed and keeps the counters")
     void withErrorMarksFailure() {
         InstallProgress progress = new InstallProgress(
-                InstallProgress.Phase.DOWNLOADING, 5, 10, 1, 2, "a.jar", "下载", null);
+                InstallProgress.Phase.DOWNLOADING, 5, 10, 1, 2, "a.jar", Messages.get("phase.verifying"), null);
 
         InstallProgress failed = progress.withError(new AppError(ErrorType.TIMEOUT, "slow"));
 
@@ -195,6 +214,6 @@ class InstallProgressTest {
         assertSame(start, start);
         assertEquals(InstallProgress.Phase.PLANNING, start.withPhase(InstallProgress.Phase.PLANNING).phase());
         assertEquals("x.jar", start.withCurrentFile("x.jar").currentFile());
-        assertEquals("步骤", start.withCurrentStep("步骤").currentStep());
+        assertEquals(Messages.get("phase.verifying"), start.withCurrentStep(Messages.get("phase.verifying")).currentStep());
     }
 }

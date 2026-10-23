@@ -112,7 +112,7 @@ public final class StagingArea {
         private static final long serialVersionUID = 1L;
 
         InstallBusyException(Path gameDirectory) {
-            super("另一个安装进程正在使用这个游戏目录：" + gameDirectory);
+            super(io.github.mcxz.app.i18n.Messages.english("err.io.busy", gameDirectory));
         }
     }
 
@@ -260,12 +260,28 @@ public final class StagingArea {
     /**
      * Wraps an IO failure as a domain error.
      *
-     * @param what a short description such as {@code "write libraries/foo.jar"}
+     * @param whatKey the message key naming the operation, e.g. {@code err.io.write}
+     * @param whatArg the argument for that key, usually a file name
      */
-    public static AppError ioError(String what, IOException cause) {
+    public static AppError ioError(String whatKey, Object whatArg, IOException cause) {
         return new AppError(
                 ErrorType.LOCAL_IO_ERROR,
-                "无法" + what + "：磁盘写入失败或文件被占用",
+                whatKey,
+                java.util.List.of(whatArg),
+                cause.getClass().getSimpleName() + ": " + cause.getMessage(),
+                cause);
+    }
+
+    /**
+     * The create-temp-directory variant, which has no file name to report.
+     *
+     * <p>Kept as a separate method so no call site has to invent a placeholder
+     * argument just to satisfy a pattern.
+     */
+    public static AppError ioError(String whatKey, IOException cause) {
+        return new AppError(
+                ErrorType.LOCAL_IO_ERROR,
+                whatKey,
                 cause.getClass().getSimpleName() + ": " + cause.getMessage(),
                 cause);
     }

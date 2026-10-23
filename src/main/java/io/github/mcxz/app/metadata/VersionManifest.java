@@ -40,14 +40,14 @@ public record VersionManifest(
         JsonNode root = MetadataMapper.readTree(json, "version_manifest_v2.json");
         JsonNode latest = root.get("latest");
         if (latest == null || !latest.isObject()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("version_manifest_v2.json", "缺少 latest 对象"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("version_manifest_v2.json", "err.manifest.missingLatest"));
         }
         String release = MetadataMapper.requiredText(latest, "release", "manifest.latest");
         String snapshot = MetadataMapper.optionalText(latest, "snapshot", release);
 
         JsonNode versionsNode = root.get("versions");
         if (versionsNode == null || !versionsNode.isArray() || versionsNode.isEmpty()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("version_manifest_v2.json", "versions 为空或不是数组"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("version_manifest_v2.json", "err.manifest.versionsMissing"));
         }
         List<MinecraftVersion> parsed = new ArrayList<>(versionsNode.size());
         for (JsonNode v : versionsNode) {
@@ -59,7 +59,7 @@ public record VersionManifest(
     private static MinecraftVersion parseVersion(JsonNode node)
             throws MetadataMapper.MetadataException {
         if (!node.isObject()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("manifest.versions[]", "元素不是对象"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("manifest.versions[]", "err.manifest.elementNotObject"));
         }
         String id = MetadataMapper.requiredText(node, "id", "manifest.versions[]");
         String rawType = MetadataMapper.optionalText(node, "type", "unknown");

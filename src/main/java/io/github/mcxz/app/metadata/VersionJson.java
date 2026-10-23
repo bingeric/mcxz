@@ -144,7 +144,7 @@ public record VersionJson(
     public static VersionJson parse(String json) throws MetadataMapper.MetadataException {
         JsonNode root = MetadataMapper.readTree(json, "version json");
         if (!root.isObject()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("version json", "根节点不是对象"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("version json", "err.versionjson.rootNotObject"));
         }
         String id = MetadataMapper.requiredText(root, "id", "version json");
         String inheritsFrom = MetadataMapper.optionalText(root, "inheritsFrom", "");
@@ -167,7 +167,7 @@ public record VersionJson(
             return List.of();
         }
         if (!node.isArray()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("version json", "libraries 不是数组"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid("version json", "err.versionjson.librariesNotArray"));
         }
         List<Library> libraries = new ArrayList<>(node.size());
         for (JsonNode libraryNode : node) {
@@ -191,7 +191,7 @@ public record VersionJson(
             return List.of();
         }
         if (!node.isArray()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "不是数组"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "err.versionjson.argumentsNotArray"));
         }
         List<Argument> arguments = new ArrayList<>(node.size());
         for (JsonNode element : node) {
@@ -202,7 +202,7 @@ public record VersionJson(
                 arguments.add(
                         new Argument(values, Library.parseRules(element.get("rules"), what + "[].rules")));
             } else {
-                throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "元素既不是字符串也不是对象"));
+                throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "err.versionjson.argumentInvalid"));
             }
         }
         return arguments;
@@ -216,25 +216,25 @@ public record VersionJson(
     private static List<String> parseArgumentValue(JsonNode node, String what)
             throws MetadataMapper.MetadataException {
         if (node == null || node.isNull()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "缺少 value"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "err.versionjson.missingValue"));
         }
         if (node.isTextual()) {
             return List.of(node.asText());
         }
         if (!node.isArray()) {
             throw new MetadataMapper.MetadataException(
-                    MetadataMapper.invalid(what, "字段 value 既不是字符串也不是数组"));
+                    MetadataMapper.invalid(what, "err.versionjson.valueInvalid"));
         }
         List<String> values = new ArrayList<>(node.size());
         for (JsonNode element : node) {
             if (!element.isTextual()) {
                 throw new MetadataMapper.MetadataException(
-                        MetadataMapper.invalid(what, "value 数组中包含非字符串元素"));
+                        MetadataMapper.invalid(what, "err.versionjson.valueNotStrings"));
             }
             values.add(element.asText());
         }
         if (values.isEmpty()) {
-            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "value 数组为空"));
+            throw new MetadataMapper.MetadataException(MetadataMapper.invalid(what, "err.versionjson.valueEmpty"));
         }
         return values;
     }

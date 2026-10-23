@@ -5,11 +5,13 @@ import io.github.mcxz.app.domain.DownloadTask;
 import io.github.mcxz.app.domain.ErrorType;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.ManagedFile;
+import io.github.mcxz.app.domain.Note;
 import io.github.mcxz.app.domain.Progress;
 import io.github.mcxz.app.domain.TaskState;
 import io.github.mcxz.app.download.DownloadEngine;
 import io.github.mcxz.app.filesystem.GameDirectory;
 import io.github.mcxz.app.filesystem.StagingArea;
+import io.github.mcxz.app.i18n.Messages;
 import io.github.mcxz.app.logging.AppLogger;
 import io.github.mcxz.app.runtime.JavaRuntimes;
 import io.github.mcxz.app.runtime.ProcessRunner;
@@ -76,7 +78,7 @@ public final class Installer {
     public record Outcome(
             boolean ok,
             Path gameDirectory,
-            List<String> warnings,
+            List<Note> warnings,
             AppError error,
             int installedFiles) {
 
@@ -84,11 +86,11 @@ public final class Installer {
             warnings = List.copyOf(warnings);
         }
 
-        static Outcome success(Path dir, List<String> warnings, int files) {
+        static Outcome success(Path dir, List<Note> warnings, int files) {
             return new Outcome(true, dir, warnings, null, files);
         }
 
-        static Outcome failure(Path dir, List<String> warnings, AppError error, int files) {
+        static Outcome failure(Path dir, List<Note> warnings, AppError error, int files) {
             return new Outcome(false, dir, warnings, error, files);
         }
     }
@@ -112,19 +114,19 @@ public final class Installer {
                 progress == null ? ignored -> { } : progress;
 
         Path root = plan.gameDirectory();
-        List<String> warnings = new ArrayList<>();
+        List<Note> warnings = new ArrayList<>();
         GameDirectory gameDirectory;
         try {
             gameDirectory = GameDirectory.open(root);
         } catch (IOException e) {
             return Outcome.failure(root, warnings,
                     new AppError(ErrorType.INVALID_TARGET_DIRECTORY,
-                            "游戏目录不可用",
+                            "err.install.gameDirectoryUnusable",
                             e.getClass().getSimpleName() + ": " + e.getMessage(), e), 0);
         } catch (IllegalArgumentException e) {
             return Outcome.failure(root, warnings,
                     new AppError(ErrorType.INVALID_TARGET_DIRECTORY,
-                            "游戏目录不可用", e.getMessage(), e), 0);
+                            "err.install.gameDirectoryUnusable", e.getMessage(), e), 0);
         }
 
         StagingArea staging = null;
@@ -134,13 +136,13 @@ public final class Installer {
         } catch (StagingArea.InstallBusyException e) {
             // Not a disk failure: another install owns this directory, and retrying
             // now would fail identically. Reported as a conflict the user can resolve.
-            logger.error("另一个安装进程正在使用 " + root);
+            logger.error("Another install process is already using " + root);
             return Outcome.failure(root, warnings,
                     new AppError(ErrorType.TARGET_CONFLICT,
-                            "这个游戏目录正在被另一个安装任务使用",
-                            "请先关闭其他 MCXZ 窗口或等待它完成后再试：" + root, e), 0);
+                            "err.install.directoryBusy",
+                            Messages.english("err.install.directoryBusyHint") + " " + root, e), 0);
         } catch (IOException e) {
-            return Outcome.failure(root, warnings, StagingArea.ioError("创建临时目录", e), 0);
+            return Outcome.failure(root, warnings, StagingArea.ioError("err.io.createTempDirectory", e), 0);
         }
 
         try {
@@ -168,17 +170,22 @@ public final class Installer {
 
             if (cancelled.get()) {
                 return Outcome.failure(root, warnings,
-                        new AppError(ErrorType.CANCELLED, "安装已取消", "用户取消"), batch.skipped().size());
+                        new AppError(ErrorType.CANCELLED, "err.install.cancelled", "the operation was cancelled"), batch.skipped().size());
             }
             if (!batch.failures().isEmpty()) {
                 Map.Entry<String, AppError> first = batch.failures().entrySet().iterator().next();
                 AppError error = first.getValue();
-                String message = batch.failures().size() == 1
-                        ? error.message()
-                        : error.message() + "（共 " + batch.failures().size() + " 个文件失败）";
-                AppError failure = new AppError(error.type(), message,
-                        first.getKey() + "：" + error.detail(), error.cause());
-                logger.error("有 " + batch.failures().size() + " 个文件下载失败，安装中止");
+                // The first failure is reported verbatim; the rest only as a count,
+                // because a wall of near-identical timeouts hides the useful one.
+                AppError failure = batch.failures().size() == 1
+                        ? new AppError(error.type(), error.messageKey(), error.args(),
+                                first.getKey() + ": " + error.detail(), error.cause())
+                        : new AppError(error.type(), "err.install.failedFiles",
+                                List.of(batch.failures().size()),
+                                first.getKey() + ": "
+                                        + error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH),
+                                error.cause());
+                logger.error(batch.failures().size() + " files failed to download; aborting the install");
                 return Outcome.failure(root, warnings, failure,
                         batch.completed().size() + batch.skipped().size());
             }
@@ -188,7 +195,7 @@ public final class Installer {
             for (InstallPlan.InstallStep step : plan.steps()) {
                 if (cancelled.get()) {
                     return Outcome.failure(root, warnings,
-                            new AppError(ErrorType.CANCELLED, "安装已取消", "用户取消"),
+                            new AppError(ErrorType.CANCELLED, "err.install.cancelled", "the operation was cancelled"),
                             plan.files().size());
                 }
                 stepIndex++;
@@ -196,7 +203,7 @@ public final class Installer {
                         ? InstallProgress.Phase.POST_PROCESSING
                         : InstallProgress.Phase.VERIFYING;
                 sink.accept(afterDownloads.withPhase(phase).withCurrentStep(step.describe()));
-                logger.info("步骤 " + stepIndex + "/" + plan.steps().size() + "：" + step.describe());
+                logger.info("Step " + stepIndex + "/" + plan.steps().size() + ": " + step.describe());
 
                 AppError stepError = runStep(step, gameDirectory, staging, plan);
                 if (stepError != null) {
@@ -207,7 +214,7 @@ public final class Installer {
             // 3. Verification. Nothing above proves the install is usable; only
             // this does.
             sink.accept(afterDownloads.withPhase(InstallProgress.Phase.VERIFYING)
-                    .withCurrentStep("校验安装结果"));
+                    .withCurrentStep(Messages.get("step.verify")));
             AppError verifyError = InstallVerifier.verify(plan, gameDirectory);
             if (verifyError != null) {
                 return Outcome.failure(root, warnings, verifyError, plan.files().size());
@@ -216,7 +223,7 @@ public final class Installer {
             sink.accept(new InstallProgress(InstallProgress.Phase.DONE,
                     afterDownloads.bytesDone(), afterDownloads.bytesTotal(),
                     afterDownloads.filesDone(), afterDownloads.filesTotal(), "", "", null));
-            logger.info("安装完成：" + plan.versionId() + " → " + root);
+            logger.info("Install complete: " + plan.versionId() + " -> " + root);
             return Outcome.success(root, warnings, plan.files().size());
         } finally {
             if (staging != null) {
@@ -254,7 +261,7 @@ public final class Installer {
                 StagingArea.commit(temp, target);
                 return null;
             } catch (IOException e) {
-                return StagingArea.ioError("写入 " + write.relativePath(), e);
+                return StagingArea.ioError("err.io.write", write.relativePath(), e);
             }
         }
 
@@ -269,7 +276,7 @@ public final class Installer {
                 return null;
             }
             return new AppError(ErrorType.VERIFICATION_FAILED,
-                    "缺少必要文件",
+                    "err.install.missingFile",
                     String.join(", ", missing));
         }
 
@@ -280,7 +287,7 @@ public final class Installer {
         // A new step type was added without teaching the executor about it. Fail
         // loudly rather than silently skipping part of an install.
         return new AppError(ErrorType.INTERNAL_ERROR,
-                "未知的安装步骤",
+                "err.install.unknownStep",
                 step.getClass().getName() + " / " + step.describe());
     }
 
@@ -293,20 +300,20 @@ public final class Installer {
         Path mainJar = gameDirectory.resolve(processor.mainJarPath());
         if (!Files.isRegularFile(mainJar)) {
             return new AppError(ErrorType.VERIFICATION_FAILED,
-                    "加载器组件缺失",
-                    "找不到 " + processor.mainJarPath());
+                    "err.install.componentMissing",
+                    Messages.get("err.install.componentNotFound", processor.mainJarPath()));
         }
 
         String mainClass;
         try {
             mainClass = readMainClass(mainJar);
         } catch (IOException e) {
-            return StagingArea.ioError("读取 " + processor.mainJarPath() + " 的清单", e);
+            return StagingArea.ioError("err.io.readManifest", processor.mainJarPath(), e);
         }
         if (mainClass == null || mainClass.isBlank()) {
             return new AppError(ErrorType.LOADER_INSTALL_FAILED,
-                    "加载器组件缺少入口类",
-                    processor.mainJarPath() + " 的 MANIFEST.MF 中没有 Main-Class");
+                    "err.install.componentNoMainClass",
+                    Messages.get("err.install.componentNoMainClassDetail", processor.mainJarPath()));
         }
 
         List<Path> classpath = new ArrayList<>();
@@ -326,21 +333,23 @@ public final class Installer {
                 InstallPlan.JarEntryExtraction extraction = processor.archiveExtraction();
                 if (extraction == null) {
                     return new AppError(ErrorType.INTERNAL_ERROR,
-                            "步骤缺少数据文件",
-                            processor.processorName() + " 需要 " + InstallPlan.ProcArg.BinPatch.class.getSimpleName()
-                                    + " 但没有给出要解压的条目");
+                            "err.install.missingDataEntry",
+                            Messages.get("err.install.noArchiveEntry", processor.processorName(),
+                                    InstallPlan.ProcArg.BinPatch.class.getSimpleName()));
                 }
                 Path archive = gameDirectory.resolve(extraction.archiveRelativePath());
                 if (!Files.isRegularFile(archive)) {
                     return new AppError(ErrorType.VERIFICATION_FAILED,
-                            "加载器安装包缺失", "找不到 " + extraction.archiveRelativePath());
+                            "err.install.installerMissing",
+                            Messages.get("err.install.installerNotFound", extraction.archiveRelativePath()));
                 }
                 extracted = staging.directory().resolve(extraction.fileName());
                 try (InputStream in = openEntry(archive, extraction.entry())) {
                     if (in == null) {
                         return new AppError(ErrorType.LOADER_INSTALL_FAILED,
-                                "加载器安装包内容不完整",
-                                extraction.archiveRelativePath() + " 中没有 " + extraction.entry());
+                                "err.install.installerIncomplete",
+                                Messages.get("err.install.installerEntryMissing",
+                                        extraction.archiveRelativePath(), extraction.entry()));
                     }
                     Files.createDirectories(extracted.getParent());
                     Files.copy(in, extracted, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -355,8 +364,8 @@ public final class Installer {
                 } else if (argument instanceof InstallPlan.ProcArg.BinPatch) {
                     if (extracted == null) {
                         return new AppError(ErrorType.INTERNAL_ERROR,
-                                "步骤缺少数据文件",
-                                processor.processorName() + " 引用了二进制补丁但没有解压");
+                                "err.install.missingDataEntry",
+                                Messages.get("err.install.binPatchNotExtracted", processor.processorName()));
                     }
                     arguments.add(extracted.toAbsolutePath().toString());
                 }
@@ -372,14 +381,16 @@ public final class Installer {
                     PROCESSOR_TIMEOUT_SECONDS);
             if (result == null) {
                 return new AppError(ErrorType.LOADER_INSTALL_FAILED,
-                        "无法启动" + processor.processorName(), "java 进程未能创建");
+                        "err.install.spawnFailed",
+                        Messages.get("err.install.spawnFailed", processor.processorName())
+                                + ": the java process could not be created");
             }
             if (result.timedOut() || result.exitCode() != 0) {
                 return ProcessRunner.failure(processor.processorName(), result);
             }
             return null;
         } catch (IOException e) {
-            return StagingArea.ioError("运行 " + processor.processorName(), e);
+            return StagingArea.ioError("err.io.runProcessor", processor.processorName(), e);
         } finally {
             if (extracted != null) {
                 try {

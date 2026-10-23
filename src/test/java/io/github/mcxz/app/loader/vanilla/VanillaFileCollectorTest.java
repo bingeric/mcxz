@@ -266,7 +266,7 @@ class VanillaFileCollectorTest {
         var collected = collect(parsed, noClient, null, WINDOWS_X64);
 
         assertFalse(find(collected.files(), "versions/x/x.jar").isPresent());
-        assertTrue(collected.warnings().stream().anyMatch(w -> w.contains("客户端")),
+        assertTrue(collected.warnings().stream().anyMatch(w -> "note.client.noUrl".equals(w.messageKey())),
                 collected.warnings().toString());
     }
 
@@ -294,7 +294,7 @@ class VanillaFileCollectorTest {
         // from a host the metadata never named, so the entry must be dropped.
         assertFalse(find(collected.files(),
                 "libraries/com/example/something/1.0/something-1.0.jar").isPresent());
-        assertTrue(collected.warnings().stream().anyMatch(w -> w.contains("没有下载地址")),
+        assertTrue(collected.warnings().stream().anyMatch(w -> "note.library.noUrlSkipped".equals(w.messageKey())),
                 collected.warnings().toString());
     }
 

@@ -168,7 +168,7 @@ public final class DownloadEngine {
         // when two loaders share a dependency, and downloading it twice wastes
         // bandwidth and races on the same temp file.
         List<ManagedFile> unique = deduplicate(files);
-        logger.info("开始下载 " + unique.size() + " 个文件（并发 " + concurrency + "）");
+        logger.info("Downloading " + unique.size() + " files (" + concurrency + " at a time)");
 
         ExecutorService pool = Executors.newFixedThreadPool(concurrency, runnable -> {
             Thread thread = new Thread(runnable, "mcxz-download");
@@ -208,11 +208,11 @@ public final class DownloadEngine {
                     // the failure-safety rule forbids.
                     Throwable cause = e.getCause() == null ? e : e.getCause();
                     AppError error = new AppError(ErrorType.INTERNAL_ERROR,
-                            "下载线程异常",
+                            "err.download.threadFailure", java.util.List.<Object>of(file.relativePath()),
                             file.relativePath() + ": "
                                     + cause.getClass().getSimpleName() + ": " + cause.getMessage(),
                             cause);
-                    logger.error("下载线程异常：" + file.relativePath() + " / "
+                    logger.error("Download thread failed: " + file.relativePath() + " / "
                             + cause.getClass().getSimpleName());
                     synchronized (completed) {
                         failures.put(file.relativePath(), error);
@@ -223,15 +223,15 @@ public final class DownloadEngine {
             pool.shutdownNow();
             try {
                 if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                    logger.warn("下载线程池未在 5 秒内退出");
+                    logger.warn("The download pool did not shut down within 5 seconds");
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
 
-        logger.info("下载完成：成功 " + completed.size() + "，跳过 " + skipped.size()
-                + "，失败 " + failures.size() + "，共 " + bytes.get() + " 字节");
+        logger.info("Download finished: " + completed.size() + " succeeded, " + skipped.size()
+                + " skipped, " + failures.size() + " failed, " + bytes.get() + " bytes");
         return new BatchResult(completed, failures, skipped, bytes.get());
     }
 
@@ -274,12 +274,12 @@ public final class DownloadEngine {
         } catch (IllegalArgumentException e) {
             return fail(task, new AppError(
                     ErrorType.INTERNAL_ERROR,
-                    "安装计划包含非法路径，已拒绝写入",
+                    "err.download.invalidUrl",
                     file.relativePath() + ": " + e.getMessage(), e));
         }
 
         if (cancelled != null && cancelled.get()) {
-            return fail(task, new AppError(ErrorType.CANCELLED, "已取消", "cancelled before start"));
+            return fail(task, new AppError(ErrorType.CANCELLED, "err.cancelled", "cancelled before start"));
         }
 
         // Already installed and matching? Skip. This makes re-running an install
@@ -299,7 +299,7 @@ public final class DownloadEngine {
             }
             return fail(task, new AppError(
                     ErrorType.VERIFICATION_FAILED,
-                    "安装产物缺失，安装未完成",
+                    "err.download.productMissing",
                     "missing produced file: " + file.relativePath()));
         }
 
@@ -318,7 +318,7 @@ public final class DownloadEngine {
             for (int tries = 0; tries < MAX_ATTEMPTS && !definitiveFailure; tries++) {
                 attempt++;
                 if (cancelled != null && cancelled.get()) {
-                    return fail(task, new AppError(ErrorType.CANCELLED, "已取消", "cancelled"));
+                    return fail(task, new AppError(ErrorType.CANCELLED, "err.cancelled", "cancelled"));
                 }
                 if (task != null) {
                     if (attempt > 1) {
@@ -347,12 +347,12 @@ public final class DownloadEngine {
 
                     if (outcome.ok()) {
                         if (task != null && outcome.hashVerified()) {
-                            logger.debug("校验通过：" + file.relativePath());
+                            logger.debug("Verified: " + file.relativePath());
                         }
                         try {
                             StagingArea.commit(outcome.tempFile(), target);
                         } catch (IOException e) {
-                            return fail(task, StagingArea.ioError("写入 " + file.relativePath(), e));
+                            return fail(task, StagingArea.ioError("err.io.write", file.relativePath(), e));
                         }
                         if (file.executable()) {
                             markExecutable(target);
@@ -371,26 +371,26 @@ public final class DownloadEngine {
                         if (task != null && task.state() == TaskState.RUNNING) {
                             task.transitionTo(TaskState.RETRYING);
                         }
-                        logger.warn("下载失败，将重试（第 " + (tries + 1) + " 次）："
+                        logger.warn("Download failed, retrying (attempt " + (tries + 1) + "): "
                                 + file.relativePath() + " — " + describe(lastError));
                         Duration delay =
                                 RETRY_DELAYS[Math.min(tries, RETRY_DELAYS.length - 1)];
                         if (!sleep(delay, cancelled)) {
                             return fail(task, new AppError(
-                                    ErrorType.CANCELLED, "已取消", "cancelled during retry"));
+                                    ErrorType.CANCELLED, "err.cancelled", "cancelled during retry"));
                         }
                     }
                 } catch (IOException e) {
-                    return fail(task, StagingArea.ioError("准备 " + file.relativePath(), e));
+                    return fail(task, StagingArea.ioError("err.io.prepare", file.relativePath(), e));
                 }
             }
             if (c + 1 < candidates.size()) {
-                logger.warn("改用备用下载源：" + file.relativePath() + " — " + describe(lastError));
+                logger.warn("Switching to a fallback download source: " + file.relativePath() + " - " + describe(lastError));
             }
         }
 
         AppError finalError = lastError == null
-                ? new AppError(ErrorType.INTERNAL_ERROR, "下载失败", "no outcome recorded")
+                ? new AppError(ErrorType.INTERNAL_ERROR, "err.download.failed", java.util.List.<Object>of("?"), "no outcome recorded", null)
                 : lastError;
         return fail(task, finalError);
     }
@@ -431,10 +431,12 @@ public final class DownloadEngine {
         if (!candidates.contains(official)) {
             candidates.add(official);
         }
-        if (resolver.preferOfficialFirst(official)) {
+        if (resolver.preferOfficialFirst(official) && !resolver.preferMirrorFirst()) {
             // A measured-slower mirror route must not be tried first just because a
             // mirror is enabled. The source layer made this call, so the engine only
-            // applies the outcome: official here, mirrors as the fallback.
+            // applies the outcome: official here, mirrors as the fallback. A user who
+            // explicitly chose "mirror first" overrides the measurement, which is why
+            // this is guarded rather than applied unconditionally.
             candidates.remove(official);
             candidates.add(0, official);
         }
@@ -481,7 +483,7 @@ public final class DownloadEngine {
                 task.transitionTo(TaskState.FAILED);
             }
         }
-        logger.warn("文件失败：" + describe(error));
+        logger.warn("File failed: " + describe(error));
         return Outcome.failed(error);
     }
 
@@ -489,7 +491,7 @@ public final class DownloadEngine {
         if (error == null) {
             return "(unknown)";
         }
-        return error.type() + " " + error.message()
+        return error.type() + " " + error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH)
                 + (error.detail().isBlank() ? "" : " | " + error.detail());
     }
 

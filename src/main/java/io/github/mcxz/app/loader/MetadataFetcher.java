@@ -40,7 +40,7 @@ public interface MetadataFetcher {
             throw new MetadataIOException(
                     "no endpoint for " + relativePath,
                     new AppError(io.github.mcxz.app.domain.ErrorType.NOT_FOUND,
-                            "找不到可用的加载器元数据来源", relativePath, null));
+                            "err.metadata.noSource", relativePath, null));
         }
         IOException last = null;
         for (URI candidate : candidates) {
@@ -64,10 +64,10 @@ public interface MetadataFetcher {
             }
             AppError error = result.error() == null
                     ? new AppError(io.github.mcxz.app.domain.ErrorType.INTERNAL_ERROR,
-                            "无法获取加载器元数据", uri.toString(), null)
+                            "err.metadata.fetchFailed", java.util.List.<Object>of(uri.toString()), null, null)
                     : result.error();
             MetadataIOException failure = new MetadataIOException(
-                    error.message() + " (" + uri + ")", error);
+                    error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH) + " (" + uri + ")", error);
             throw failure;
         };
     }

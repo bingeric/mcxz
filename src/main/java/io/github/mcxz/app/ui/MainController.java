@@ -9,18 +9,21 @@ import io.github.mcxz.app.domain.AppError;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.MinecraftVersion;
+import io.github.mcxz.app.domain.Note;
 import io.github.mcxz.app.domain.VersionType;
+import io.github.mcxz.app.i18n.Messages;
 import io.github.mcxz.app.loader.LoaderVersion;
+import io.github.mcxz.app.runtime.UserConfig;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import javafx.application.Platform;
-import javafx.beans.value.ObservableValue;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -44,7 +47,6 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
-import javafx.scene.text.Text;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Stage;
 import javafx.util.StringConverter;
@@ -66,47 +68,91 @@ import javafx.util.StringConverter;
  * {@link Path} to the service. Everything the window shows comes from
  * {@link AppService} or from the domain records it returns. That is what keeps the
  * mirror rules and loader quirks out of the GUI.
+ *
+ * <h2>Translations</h2>
+ *
+ * <p>No user-visible string is written inline: every label, status and dialog text
+ * comes from {@link Messages}. Because of that, switching the language while the
+ * window is open is just a matter of re-running {@link #retranslate()}, which walks
+ * the controls that hold text and resets them. The tree is never rebuilt, so the
+ * version list's selection, the scroll position and a running install all survive
+ * the switch.
  */
 public final class MainController {
 
+    /** Language menu entry that follows the operating system instead of a fixed tag. */
+    private static final String AUTO_LANGUAGE_TAG = "auto";
+
     private final AppContext context;
     private final AppService service;
+    private final UserConfig config;
     private final ExecutorService worker;
 
     private final BorderPane root = new BorderPane();
 
     private final TextField directoryField = new TextField();
-    private final CheckBox mirrorBox = new CheckBox("使用镜像加速（推荐）");
-    private final CheckBox snapshotBox = new CheckBox("显示快照与旧版本");
+    private final ComboBox<io.github.mcxz.app.domain.SourceMode> sourceModeBox = new ComboBox<>();
+    private final Label sourceModeLabel = new Label();
+    private final CheckBox snapshotBox = new CheckBox();
     private final TextField filterField = new TextField();
     private final javafx.scene.control.ListView<MinecraftVersion> versionList =
             new javafx.scene.control.ListView<>();
     private final ComboBox<LoaderId> loaderBox = new ComboBox<>();
     private final ComboBox<LoaderVersion> loaderVersionBox = new ComboBox<>();
-    private final Label planLabel = new Label("请选择版本");
-    private final Label statusLabel = new Label("就绪");
+    private final ComboBox<String> languageBox = new ComboBox<>();
+    private final Label planLabel = new Label();
+    private final Label statusLabel = new Label();
     private final ProgressBar progressBar = new ProgressBar(0);
-    private final Button installButton = new Button("开始安装");
-    private final Button refreshButton = new Button("刷新版本列表");
+    private final Button installButton = new Button();
+    private final Button refreshButton = new Button();
     private final TextArea logArea = new TextArea();
+
+    private final Label titleLabel = new Label();
+    private final Label subtitleLabel = new Label();
+    private final Label directoryLabel = new Label();
+    private final Button browseButton = new Button();
+    private final Label versionHeading = new Label();
+    private final Label loaderHeading = new Label();
+    private final Label loaderLabel = new Label();
+    private final Label loaderVersionLabel = new Label();
+    private final Label logHeading = new Label();
+    private final Tooltip directoryTooltip = new Tooltip();
 
     /** Set while an install is running; guards every control that could race it. */
     private final AtomicBoolean installing = new AtomicBoolean(false);
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
 
+    /**
+     * Set while the source-mode selector is being restored from the settings.
+     *
+     * <p>Selecting the saved value fires the change listener, which would persist
+     * the setting again and announce a change the user did not make.
+     */
+    private boolean restoringSourceMode;
+
     private List<MinecraftVersion> allVersions = List.of();
     private InstallPlan currentPlan;
     private long lastProgressPaint;
+    /** Key and arguments of the current status line, or null for free text. */
+    private String statusTextKey;
+    private Object[] statusTextArgs;
 
     public MainController(AppContext context) {
+        this(context, null);
+    }
+
+    public MainController(AppContext context, UserConfig config) {
         this.context = context;
         this.service = context.service();
+        this.config = config;
         this.worker = Executors.newFixedThreadPool(3, runnable -> {
             Thread thread = new Thread(runnable, "mcxz-worker");
             thread.setDaemon(true);
             return thread;
         });
         build();
+        Messages.addListener(() -> Platform.runLater(this::retranslate));
+        retranslate();
     }
 
     public Parent root() {
@@ -116,7 +162,8 @@ public final class MainController {
     /** Called after the stage is shown, so the first refresh has a visible window. */
     public void start() {
         directoryField.setText(McxzLauncher.defaultGameDirectory().toString());
-        mirrorBox.setSelected(true);
+        selectStoredSourceMode();
+        selectStoredLanguage();
         loadVersions();
     }
 
@@ -136,31 +183,52 @@ public final class MainController {
     }
 
     private Parent buildHeader() {
-        Label title = new Label("MCXZ");
-        title.getStyleClass().add("app-title");
-
-        Label subtitle = new Label("Minecraft Java 版安装器 · 安装完成后可用 HMCL / PCL 启动");
-        subtitle.getStyleClass().add("app-subtitle");
-
-        VBox titles = new VBox(2, title, subtitle);
+        titleLabel.getStyleClass().add("app-title");
+        subtitleLabel.getStyleClass().add("app-subtitle");
+        VBox titles = new VBox(2, titleLabel, subtitleLabel);
 
         directoryField.setPrefColumnCount(28);
-        directoryField.setTooltip(new Tooltip("游戏目录，安装产物会写到这里"));
-        Button browse = new Button("浏览…");
-        browse.setOnAction(event -> chooseDirectory());
+        browseButton.setOnAction(event -> chooseDirectory());
+        directoryField.setTooltip(directoryTooltip);
 
-        Label dirLabel = new Label("游戏目录：");
-        HBox directoryRow = new HBox(6, dirLabel, directoryField, browse);
+        HBox directoryRow = new HBox(6, directoryLabel, directoryField, browseButton);
         directoryRow.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(directoryField, Priority.ALWAYS);
+
+        languageBox.setItems(FXCollections.observableArrayList(
+                AUTO_LANGUAGE_TAG, Messages.tag(Messages.CHINESE), Messages.tag(Messages.ENGLISH)));
+        languageBox.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(String tag) {
+                return tag == null ? "" : languageLabel(tag);
+            }
+
+            @Override
+            public String fromString(String text) {
+                return null;
+            }
+        });
+        languageBox.getSelectionModel().selectedItemProperty()
+                .addListener((obs, old, tag) -> onLanguageChosen(tag));
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        VBox header = new VBox(10, titles, directoryRow);
+        HBox topRow = new HBox(10, titles, spacer, languageLabelNode(), languageBox);
+        topRow.setAlignment(Pos.CENTER_LEFT);
+
+        VBox header = new VBox(10, topRow, directoryRow);
         header.setPadding(new Insets(0, 0, 12, 0));
         return header;
     }
+
+    /** The "Language:" caption, kept in a field-free holder so it retranslates too. */
+    private javafx.scene.Node languageLabelNode() {
+        languageCaption.getStyleClass().add("section-hint");
+        return languageCaption;
+    }
+
+    private final Label languageCaption = new Label();
 
     private Parent buildBody() {
         GridPane grid = new GridPane();
@@ -180,10 +248,8 @@ public final class MainController {
     }
 
     private VBox buildVersionPanel() {
-        Label heading = new Label("1. 选择 Minecraft 版本");
-        heading.getStyleClass().add("section-title");
+        versionHeading.getStyleClass().add("section-title");
 
-        filterField.setPromptText("搜索版本号，例如 1.21");
         filterField.textProperty().addListener((obs, old, value) -> applyFilter());
 
         versionList.setPrefHeight(320);
@@ -222,12 +288,11 @@ public final class MainController {
         controls.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(filterField, Priority.ALWAYS);
 
-        return new VBox(8, heading, controls, versionList);
+        return new VBox(8, versionHeading, controls, versionList);
     }
 
     private VBox buildLoaderPanel() {
-        Label heading = new Label("2. 选择加载器");
-        heading.getStyleClass().add("section-title");
+        loaderHeading.getStyleClass().add("section-title");
 
         loaderBox.getItems().setAll(LoaderId.values());
         // Start on Vanilla rather than on an empty dropdown: an unselected combo
@@ -257,7 +322,7 @@ public final class MainController {
                 }
                 return version.stable()
                         ? version.version()
-                        : version.version() + "（测试版）";
+                        : version.version() + " " + Messages.get("app.label.testBuild");
             }
 
             @Override
@@ -270,18 +335,37 @@ public final class MainController {
         loaderVersionBox.getSelectionModel().selectedItemProperty()
                 .addListener((obs, old, value) -> updatePlanSummary());
 
-        Label loaderLabel = new Label("加载器");
-        Label versionLabel = new Label("加载器版本");
+        sourceModeBox.setItems(FXCollections.observableArrayList(
+                io.github.mcxz.app.domain.SourceMode.values()));
+        sourceModeBox.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(io.github.mcxz.app.domain.SourceMode mode) {
+                return mode == null ? "" : mode.displayName();
+            }
+
+            @Override
+            public io.github.mcxz.app.domain.SourceMode fromString(String text) {
+                return null;
+            }
+        });
+        sourceModeBox.setMaxWidth(Double.MAX_VALUE);
+        sourceModeBox.getSelectionModel().selectedItemProperty()
+                .addListener((obs, old, mode) -> onSourceModeChosen(mode));
 
         GridPane form = new GridPane();
         form.setHgap(10);
         form.setVgap(8);
         form.add(loaderLabel, 0, 0);
         form.add(loaderBox, 1, 0);
-        form.add(versionLabel, 0, 1);
+        form.add(loaderVersionLabel, 0, 1);
         form.add(loaderVersionBox, 1, 1);
+        form.add(sourceModeLabel, 0, 2);
+        form.add(sourceModeBox, 1, 2);
         ColumnConstraints labelColumn = new ColumnConstraints();
-        labelColumn.setMinWidth(78);
+        // Sized for the widest caption, not for the Chinese one: "Download source"
+        // is roughly twice the width of the other labels, and a fixed 78px column
+        // clipped it to "Download so..." in English while looking fine in Chinese.
+        labelColumn.setMinWidth(118);
         ColumnConstraints fieldColumn = new ColumnConstraints();
         fieldColumn.setHgrow(Priority.ALWAYS);
         form.getColumnConstraints().addAll(labelColumn, fieldColumn);
@@ -290,7 +374,7 @@ public final class MainController {
         planLabel.setWrapText(true);
         planLabel.getStyleClass().add("plan-summary");
 
-        VBox box = new VBox(10, heading, form, mirrorBox, planLabel);
+        VBox box = new VBox(10, loaderHeading, form, planLabel);
         VBox.setVgrow(planLabel, Priority.ALWAYS);
         return box;
     }
@@ -313,7 +397,6 @@ public final class MainController {
         logArea.setPrefRowCount(6);
         logArea.setWrapText(false);
         logArea.setStyle("-fx-font-family: 'Consolas', monospace; -fx-font-size: 11px;");
-        Label logHeading = new Label("日志");
         logHeading.getStyleClass().add("section-title");
         VBox logBox = new VBox(4, logHeading, logArea);
         VBox.setVgrow(logArea, Priority.ALWAYS);
@@ -322,11 +405,207 @@ public final class MainController {
         return footer;
     }
 
+    // ------------------------------------------------------------- language
+
+    /**
+     * The download-source mode currently selected.
+     *
+     * <p>This decides two things at once: which hosts metadata is fetched from
+     * first, and how the download engine orders mirrors against the vendor URL.
+     * Both layers take the same enum, so the UI never has to translate one
+     * preference into two different rules.
+     */
+    private io.github.mcxz.app.domain.SourceMode selectedSourceMode() {
+        io.github.mcxz.app.domain.SourceMode mode =
+                sourceModeBox.getSelectionModel().getSelectedItem();
+        return mode == null ? io.github.mcxz.app.domain.SourceMode.AUTO : mode;
+    }
+
+    private boolean prefersMirrorMetadata() {
+        return selectedSourceMode().prefersMirrorMetadata();
+    }
+
+    /**
+     * Applies the stored source mode, then shows it in the menu.
+     *
+     * <p>Defaults to {@code AUTO} when no setting exists, which is the only mode
+     * that lets the source layer apply its measured per-route preference.
+     */
+    private void selectStoredSourceMode() {
+        io.github.mcxz.app.domain.SourceMode stored =
+                io.github.mcxz.app.domain.SourceMode.fromName(
+                        config == null ? null : config.get(UserConfig.KEY_SOURCE, "AUTO"));
+        // Restoring the saved choice is not a user action: the context was built
+        // with this very mode, so announcing it would log the start-up banner twice
+        // and write the setting back to disk on every launch.
+        restoringSourceMode = true;
+        try {
+            sourceModeBox.getSelectionModel().select(stored);
+        } finally {
+            restoringSourceMode = false;
+        }
+    }
+
+    private void onSourceModeChosen(io.github.mcxz.app.domain.SourceMode mode) {
+        if (mode == null || restoringSourceMode) {
+            return;
+        }
+        if (config != null) {
+            config.setEnum(UserConfig.KEY_SOURCE, mode);
+            config.save();
+        }
+        context.setSourceMode(mode);
+        // The version list and every plan afterwards use the new ordering, so the
+        // cached metadata is still valid but the summary may now name a different
+        // source. Refresh it so the panel does not describe the previous choice.
+        updatePlanSummary();
+        logThroughLogger("status.sourceModeChanged", mode.displayName());
+    }
+
+    private ListCell<io.github.mcxz.app.domain.SourceMode> sourceModeCell() {
+        return new ListCell<>() {
+            @Override
+            protected void updateItem(io.github.mcxz.app.domain.SourceMode item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : item.displayName());
+            }
+        };
+    }
+
+    /**
+     * Applies the stored language choice, then shows it in the menu.
+     *
+     * <p>{@code auto} means "follow the system locale", so it is deliberately not
+     * stored as a resolved {@code en}/{@code zh}: a user who moves to a Chinese
+     * machine later should get Chinese without touching the setting again.
+     */
+    private void selectStoredLanguage() {
+        String tag = config == null
+                ? AUTO_LANGUAGE_TAG
+                : config.get(UserConfig.KEY_LANGUAGE, AUTO_LANGUAGE_TAG);
+        if (!AUTO_LANGUAGE_TAG.equals(tag)) {
+            Messages.setLocale(Messages.fromTag(tag));
+        }
+        languageBox.getSelectionModel().select(
+                languageBox.getItems().contains(tag) ? tag : AUTO_LANGUAGE_TAG);
+    }
+
+    private void onLanguageChosen(String tag) {
+        if (tag == null) {
+            return;
+        }
+        Messages.setLocale(Messages.fromTag(tag));
+        if (config != null) {
+            config.set(UserConfig.KEY_LANGUAGE, tag);
+            config.save();
+        }
+        // The listener registered in the constructor refreshes the texts; the
+        // stage title lives outside this class, so it is updated through the scene.
+        updateStageTitle();
+    }
+
+    private void updateStageTitle() {
+        Stage stage = stageOf();
+        if (stage != null) {
+            stage.setTitle(Messages.get("app.title"));
+        }
+    }
+
+    private String languageLabel(String tag) {
+        if (AUTO_LANGUAGE_TAG.equals(tag)) {
+            return Messages.get("language.auto");
+        }
+        return Messages.displayName(Messages.fromTag(tag));
+    }
+
+    /** Resets every text this window owns to the current locale. */
+    private void retranslate() {
+        titleLabel.setText(Messages.get("app.title"));
+        subtitleLabel.setText(Messages.get("app.subtitle"));
+        directoryLabel.setText(Messages.get("app.label.gameDirectory"));
+        directoryTooltip.setText(Messages.get("app.prompt.gameDirectory"));
+        browseButton.setText(Messages.get("app.button.browse"));
+        versionHeading.setText(Messages.get("app.section.version"));
+        loaderHeading.setText(Messages.get("app.section.loader"));
+        filterField.setPromptText(Messages.get("app.label.search"));
+        snapshotBox.setText(Messages.get("app.label.showSnapshots"));
+        refreshButton.setText(Messages.get("app.button.refresh"));
+        loaderLabel.setText(Messages.get("app.label.loader"));
+        loaderVersionLabel.setText(Messages.get("app.label.loaderVersion"));
+        sourceModeLabel.setText(Messages.get("app.label.source"));
+        sourceModeBox.setButtonCell(sourceModeCell());
+        logHeading.setText(Messages.get("app.label.log"));
+        languageCaption.setText(Messages.get("app.label.language"));
+        if (!installing.get()) {
+            installButton.setText(Messages.get("app.button.install"));
+        }
+        // The combo boxes cache their rendered strings, so they must be told the
+        // converter produced different text.
+        loaderBox.setButtonCell(loaderCell());
+        loaderVersionBox.setButtonCell(versionCell());
+        languageBox.setButtonCell(languageCell());
+        // The version rows build their own labels inside a cell factory, so their
+        // type badges keep the language they were created in. refresh() re-runs
+        // updateItem on the visible cells without rebuilding the list model, which
+        // keeps the selection and the scroll position intact.
+        versionList.refresh();
+        refreshStaticText();
+    }
+
+    /** Re-renders text that depends on the current selection rather than a key. */
+    private void refreshStaticText() {
+        updatePlanSummary();
+        if (statusTextKey == null) {
+            statusLabel.setText(Messages.get("status.ready"));
+        } else {
+            // Re-render the last status in the new language. Without this a window
+            // that has already said something keeps the old locale in one corner,
+            // which is the first thing a user notices when switching languages.
+            statusLabel.setText(Messages.get(statusTextKey, statusTextArgs));
+        }
+    }
+
+    private ListCell<LoaderId> loaderCell() {
+        return new ListCell<>() {
+            @Override
+            protected void updateItem(LoaderId item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : item.displayName());
+            }
+        };
+    }
+
+    private ListCell<LoaderVersion> versionCell() {
+        return new ListCell<>() {
+            @Override
+            protected void updateItem(LoaderVersion item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                    return;
+                }
+                setText(item.stable()
+                        ? item.version()
+                        : item.version() + " " + Messages.get("app.label.testBuild"));
+            }
+        };
+    }
+
+    private ListCell<String> languageCell() {
+        return new ListCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : languageLabel(item));
+            }
+        };
+    }
+
     // ------------------------------------------------------------- behaviour
 
     private void chooseDirectory() {
         DirectoryChooser chooser = new DirectoryChooser();
-        chooser.setTitle("选择游戏目录");
+        chooser.setTitle(Messages.get("app.dialog.chooseDirectory"));
         Path current = pathOf(directoryField.getText());
         if (current != null && Files.isDirectory(current)) {
             chooser.setInitialDirectory(current.toFile());
@@ -343,14 +622,14 @@ public final class MainController {
             return;
         }
         refreshButton.setDisable(true);
-        setStatus("正在获取版本列表…");
+        setStatusKey("status.fetchingVersions");
         boolean includeSnapshots = snapshotBox.isSelected();
-        boolean mirror = mirrorBox.isSelected();
+        boolean mirror = prefersMirrorMetadata();
         background(() -> service.listMinecraftVersions(includeSnapshots, mirror), versions -> {
             allVersions = versions;
             applyFilter();
             refreshButton.setDisable(false);
-            setStatus("已获取 " + versions.size() + " 个版本");
+            setStatusKey("status.fetchedVersions", versions.size());
             if (!versions.isEmpty() && versionList.getSelectionModel().isEmpty()) {
                 // Preselect the newest release shown, not simply the first row: with
                 // snapshots filtered out the first row already is the newest release,
@@ -360,17 +639,17 @@ public final class MainController {
             }
         }, error -> {
             refreshButton.setDisable(false);
-            setStatus("获取版本列表失败");
-            showError("获取版本列表失败", error);
+            setStatusKey("status.fetchVersionsFailed");
+            showError(Messages.get("status.fetchVersionsFailed"), error);
             // A dead manifest must not leave an empty list that looks like "no
             // versions exist"; say so in the log.
-            appendLog("无法读取版本清单：" + error.message());
+            logThroughLogger("status.manifestUnreadable", error.describe());
         });
     }
 
     private void applyFilter() {
         String needle = filterField.getText() == null
-                ? "" : filterField.getText().trim().toLowerCase(java.util.Locale.ROOT);
+                ? "" : filterField.getText().trim().toLowerCase(Locale.ROOT);
         boolean includeOld = snapshotBox.isSelected();
         List<MinecraftVersion> filtered = new ArrayList<>();
         for (MinecraftVersion version : allVersions) {
@@ -378,7 +657,7 @@ public final class MainController {
                 continue;
             }
             if (!needle.isEmpty()
-                    && !version.id().toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                    && !version.id().toLowerCase(Locale.ROOT).contains(needle)) {
                 continue;
             }
             filtered.add(version);
@@ -412,7 +691,7 @@ public final class MainController {
         }
         loaderVersionBox.setDisable(true);
         loaderVersionBox.setItems(FXCollections.observableArrayList());
-        setStatus("正在获取 " + loader.displayName() + " 版本列表…");
+        setStatusKey("status.fetchingLoaderVersions", loader.displayName());
         String versionId = mc.id();
         background(() -> service.listLoaderVersions(loader, versionId), versions -> {
             loaderVersionBox.setItems(FXCollections.observableArrayList(versions));
@@ -420,12 +699,15 @@ public final class MainController {
             if (!versions.isEmpty()) {
                 loaderVersionBox.getSelectionModel().selectFirst();
             }
-            setStatus(versions.isEmpty()
-                    ? loader.displayName() + " 不支持 Minecraft " + versionId
-                    : "已获取 " + versions.size() + " 个 " + loader.displayName() + " 版本");
+            if (versions.isEmpty()) {
+                setStatusKey("status.loaderUnsupported", loader.displayName(), versionId);
+            } else {
+                setStatusKey("status.fetchedLoaderVersions",
+                        versions.size(), loader.displayName());
+            }
         }, error -> {
-            setStatus("获取 " + loader.displayName() + " 版本失败");
-            appendLog("加载器元数据不可用：" + error.message());
+            setStatusKey("status.loaderFetchFailed", loader.displayName());
+            logThroughLogger("status.loaderMetadataUnavailable", error.describe());
         });
     }
 
@@ -436,7 +718,7 @@ public final class MainController {
         // owned by the install flow, not by the form.
         boolean lockButton = !installing.get();
         if (mc == null) {
-            planLabel.setText("请选择版本");
+            planLabel.setText(Messages.get("status.chooseVersion"));
             if (lockButton) {
                 installButton.setDisable(true);
             }
@@ -445,16 +727,17 @@ public final class MainController {
         if (loader != null && loader.isModLoader()) {
             LoaderVersion lv = loaderVersionBox.getSelectionModel().getSelectedItem();
             if (lv == null) {
-                planLabel.setText("等待选择 " + loader.displayName() + " 版本");
+                planLabel.setText(
+                        Messages.get("status.waitingForLoaderVersion", loader.displayName()));
                 if (lockButton) {
                     installButton.setDisable(true);
                 }
                 return;
             }
-            planLabel.setText("将安装 " + mc.id() + " + " + loader.displayName()
-                    + " " + lv.version());
+            planLabel.setText(Messages.get("status.plan.willInstall",
+                    mc.id() + " + " + loader.displayName() + " " + lv.version()));
         } else {
-            planLabel.setText("将安装原版 " + mc.id());
+            planLabel.setText(Messages.get("status.plan.willInstallVanilla", mc.id()));
         }
         if (lockButton) {
             installButton.setDisable(false);
@@ -472,8 +755,9 @@ public final class MainController {
         }
         Path directory = pathOf(directoryField.getText());
         if (directory == null) {
-            showMessage(Alert.AlertType.WARNING, "请先选择游戏目录",
-                    "需要先指定一个安装目录，安装产物会写入该目录。");
+            showMessage(Alert.AlertType.WARNING,
+                    Messages.get("dialog.noDirectory.title"),
+                    Messages.get("dialog.noDirectory.body"));
             return;
         }
         String loaderVersion = null;
@@ -485,20 +769,20 @@ public final class MainController {
             loaderVersion = chosen.version();
         }
 
-        boolean mirror = mirrorBox.isSelected();
+        boolean mirror = prefersMirrorMetadata();
         String mcId = mc.id();
         String finalLoaderVersion = loaderVersion;
         setBusy(true);
-        setStatus("正在解析版本信息…");
+        setStatusKey("status.planning");
         progressBar.setProgress(0);
-        appendLog("开始安装：" + mcId + " / " + loader.displayName()
+        logThroughLogger("status.installStarting", mcId, loader.displayName()
                 + (loaderVersion == null ? "" : " " + loaderVersion));
 
         background(() -> service.plan(directory, mcId, loader, finalLoaderVersion, mirror),
                 planned -> confirmAndInstall(planned), error -> {
                     setBusy(false);
-                    setStatus("解析失败");
-                    showError("无法生成安装方案", error);
+                    setStatusKey("status.planFailed");
+                    showError(Messages.get("dialog.planFailed.title"), error);
                 });
     }
 
@@ -506,31 +790,30 @@ public final class MainController {
         InstallPlan plan = planned.plan();
         String size = InstallProgress.formatBytes(plan.totalDownloadBytes());
         StringBuilder message = new StringBuilder();
-        message.append("版本标识：").append(plan.versionId()).append('\n')
-                .append("游戏目录：").append(plan.gameDirectory()).append('\n')
-                .append("需要下载：").append(size).append("，共 ")
-                .append(plan.files().size()).append(" 个文件\n");
+        message.append(Messages.get("dialog.confirm.version")).append(' ')
+                .append(plan.versionId()).append('\n')
+                .append(Messages.get("dialog.confirm.directory")).append(' ')
+                .append(plan.gameDirectory()).append('\n')
+                .append(Messages.get("dialog.confirm.download")).append(' ')
+                .append(size).append(" \u00b7 ")
+                .append(Messages.get("dialog.confirm.files", plan.files().size())).append('\n');
         if (plan.loader().isModLoader()) {
-            message.append("加载器：").append(plan.loader().displayName())
+            message.append(Messages.get("dialog.confirm.loader")).append(' ')
+                    .append(plan.loader().displayName())
                     .append(' ').append(plan.loaderVersion()).append('\n');
         }
-        if (!planned.warnings().isEmpty()) {
-            message.append('\n');
-            for (String warning : planned.warnings()) {
-                message.append("注意：").append(warning).append('\n');
-            }
-        }
-        message.append("\n现在开始安装吗？");
+        appendWarnings(message, planned.warnings());
+        message.append('\n').append(Messages.get("dialog.confirm.question"));
 
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, message.toString(),
                 ButtonType.OK, ButtonType.CANCEL);
-        confirm.setTitle("确认安装");
-        confirm.setHeaderText("即将安装 " + plan.versionId());
+        confirm.setTitle(Messages.get("dialog.confirm.title"));
+        confirm.setHeaderText(Messages.get("dialog.confirm.header", plan.versionId()));
         confirm.initOwner(stageOf());
         var answer = confirm.showAndWait();
         if (answer.isEmpty() || answer.get() != ButtonType.OK) {
             setBusy(false);
-            setStatus("已取消");
+            setStatusKey("status.cancelled");
             return;
         }
 
@@ -539,16 +822,26 @@ public final class MainController {
         startInstall(plan);
     }
 
+    private void appendWarnings(StringBuilder message, List<Note> warnings) {
+        if (warnings.isEmpty()) {
+            return;
+        }
+        message.append('\n').append(Messages.get("dialog.confirm.warnings")).append('\n');
+        for (Note warning : warnings) {
+            message.append("  \u00b7 ").append(warning.describe()).append('\n');
+        }
+    }
+
     private void startInstall(InstallPlan plan) {
-        setStatus("开始下载…");
+        setStatusKey("status.downloadStarting");
         progressBar.setProgress(0);
-        Platform.runLater(() -> installButton.setText("取消"));
+        Platform.runLater(() -> installButton.setText(Messages.get("app.button.cancel")));
         installButton.setDisable(false);
         installButton.setOnAction(event -> {
             if (installing.get()) {
                 cancelRequested.set(true);
-                setStatus("正在取消…");
-                appendLog("用户请求取消安装");
+                setStatusKey("status.cancelling");
+                logThroughLogger("status.cancelRequested");
             }
         });
 
@@ -567,7 +860,7 @@ public final class MainController {
                         + (e.getMessage() == null ? "" : ": " + e.getMessage());
                 outcome = new Installer.Outcome(false, plan.gameDirectory(), List.of(),
                         new AppError(io.github.mcxz.app.domain.ErrorType.INTERNAL_ERROR,
-                                "安装过程出现内部错误", detail, e), 0);
+                                "err.internal", detail, e), 0);
             }
             Installer.Outcome finalOutcome = outcome;
             Platform.runLater(() -> onInstallFinished(finalOutcome));
@@ -577,38 +870,42 @@ public final class MainController {
     private void onInstallFinished(Installer.Outcome outcome) {
         installing.set(false);
         setBusy(false);
-        installButton.setText("开始安装");
+        installButton.setText(Messages.get("app.button.install"));
         installButton.setOnAction(event -> onInstall());
         updatePlanSummary();
 
         if (outcome.ok()) {
             progressBar.setProgress(1);
-            setStatus("安装完成");
+            setStatusKey("status.done");
             StringBuilder message = new StringBuilder();
-            message.append("已安装 ").append(currentPlan == null ? "" : currentPlan.versionId())
+            message.append(Messages.get("dialog.done.body",
+                            currentPlan == null ? "" : currentPlan.versionId()))
                     .append('\n')
-                    .append("目录：").append(outcome.gameDirectory()).append('\n')
-                    .append("文件：").append(outcome.installedFiles()).append(" 个\n\n")
-                    .append("请用 HMCL 或 PCL 打开该目录，确认版本出现在版本列表中。");
+                    .append(Messages.get("dialog.done.directory")).append(' ')
+                    .append(outcome.gameDirectory()).append('\n')
+                    .append(Messages.get("dialog.done.files", outcome.installedFiles()))
+                    .append("\n\n")
+                    .append(Messages.get("dialog.done.hint"));
             if (!outcome.warnings().isEmpty()) {
-                message.append("\n\n提示：\n");
-                for (String warning : outcome.warnings()) {
-                    message.append("· ").append(warning).append('\n');
+                message.append("\n\n").append(Messages.get("dialog.done.warnings"));
+                for (Note warning : outcome.warnings()) {
+                    message.append("\n  \u00b7 ").append(warning.describe());
                 }
             }
-            appendLog("安装完成");
-            showMessage(Alert.AlertType.INFORMATION, "安装完成", message.toString());
+            logThroughLogger("status.done");
+            showMessage(Alert.AlertType.INFORMATION,
+                    Messages.get("dialog.done.title"), message.toString());
         } else {
             progressBar.setProgress(0);
             AppError error = outcome.error();
             if (error != null
                     && error.type() == io.github.mcxz.app.domain.ErrorType.CANCELLED) {
-                setStatus("已取消");
-                appendLog("安装已取消");
+                setStatusKey("status.cancelled");
+                logThroughLogger("status.cancelled");
                 return;
             }
-            setStatus("安装失败");
-            showError("安装失败", error);
+            setStatusKey("status.failed");
+            showError(Messages.get("dialog.error.title"), error);
         }
     }
 
@@ -637,8 +934,8 @@ public final class MainController {
 
     private void setBusy(boolean busy) {
         installing.set(busy);
-        // While an install runs the button becomes "取消" and must stay enabled,
-        // which is why it is not simply disabled with the rest.
+        // While an install runs the button becomes the cancel button and must stay
+        // enabled, which is why it is not simply disabled with the rest.
         installButton.setDisable(busy
                 ? false
                 : versionList.getSelectionModel().getSelectedItem() == null);
@@ -648,8 +945,10 @@ public final class MainController {
         refreshButton.setDisable(busy);
         filterField.setDisable(busy);
         directoryField.setDisable(busy);
-        mirrorBox.setDisable(busy);
+        sourceModeBox.setDisable(busy);
         snapshotBox.setDisable(busy);
+        browseButton.setDisable(busy);
+        languageBox.setDisable(busy);
     }
 
     private boolean isModLoaderSelected() {
@@ -658,7 +957,19 @@ public final class MainController {
     }
 
     private void setStatus(String text) {
+        statusTextKey = null;
+        statusTextArgs = null;
         statusLabel.setText(text);
+    }
+
+    /**
+     * Sets the status line from a message key so it can be re-rendered on a
+     * language switch; {@link #setStatus} is for text that is already final.
+     */
+    private void setStatusKey(String key, Object... args) {
+        statusTextKey = key;
+        statusTextArgs = args;
+        statusLabel.setText(Messages.get(key, args));
     }
 
     /** Runs {@code work} off the FX thread and hands the outcome back on it. */
@@ -675,24 +986,22 @@ public final class MainController {
             } catch (io.github.mcxz.app.metadata.MetadataService.MetadataFetchException e) {
                 Platform.runLater(() -> onFailure.accept(e.error()));
             } catch (RuntimeException e) {
-                Platform.runLater(() -> onFailure.accept(new AppError(
-                        io.github.mcxz.app.domain.ErrorType.INTERNAL_ERROR,
-                        "内部错误",
-                        e.getClass().getSimpleName()
-                                + (e.getMessage() == null ? "" : ": " + e.getMessage()),
-                        e)));
+                Platform.runLater(() -> onFailure.accept(internalError(e)));
             } catch (Exception e) {
                 // Checked types other than the two above are unexpected, but a
                 // worker thread must never die silently: the window would sit on
                 // "loading" forever with no way back.
-                Platform.runLater(() -> onFailure.accept(new AppError(
-                        io.github.mcxz.app.domain.ErrorType.INTERNAL_ERROR,
-                        "内部错误",
-                        e.getClass().getSimpleName()
-                                + (e.getMessage() == null ? "" : ": " + e.getMessage()),
-                        e)));
+                Platform.runLater(() -> onFailure.accept(internalError(e)));
             }
         });
+    }
+
+    private static AppError internalError(Exception e) {
+        return new AppError(io.github.mcxz.app.domain.ErrorType.INTERNAL_ERROR,
+                "err.internal",
+                e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? "" : ": " + e.getMessage()),
+                e);
     }
 
     @FunctionalInterface
@@ -702,19 +1011,24 @@ public final class MainController {
 
     private void showError(String header, AppError error) {
         if (error == null) {
-            showMessage(Alert.AlertType.ERROR, header, "未知错误");
+            showMessage(Alert.AlertType.ERROR, header, Messages.get("err.unknown"));
             return;
         }
-        StringBuilder detail = new StringBuilder(error.message());
+        StringBuilder detail = new StringBuilder(error.describe());
         if (!error.detail().isEmpty()) {
             detail.append('\n').append(error.detail());
         }
         if (error.isUserActionable()) {
-            detail.append("\n\n可以调整设置后重试。");
+            detail.append("\n\n").append(Messages.get("hint.userActionable"));
         } else if (error.isRetryable()) {
-            detail.append("\n\n这是临时问题，稍后重试通常可以解决。");
+            detail.append("\n\n").append(Messages.get("hint.retryable"));
         }
-        appendLog("[" + error.type() + "] " + error.message());
+        // The dialog and the log must not both own a copy of this failure: the log
+        // carries the English diagnostic line, the dialog carries the translated one.
+        context.logger().error("[" + error.type() + "] " + error.describe(
+                io.github.mcxz.app.i18n.Messages.ENGLISH)
+                + (error.detail() == null || error.detail().isEmpty()
+                        ? "" : " — " + error.detail()));
         showMessage(Alert.AlertType.ERROR, header, detail.toString());
     }
 
@@ -736,8 +1050,35 @@ public final class MainController {
         }
     }
 
+    /**
+     * Receives a line from the shared logger.
+     *
+     * <p>Public because the logger is built before this class exists and the
+     * launcher hands it over afterwards. The line arrives already formatted and
+     * redacted, so it is shown verbatim — that is what makes the pane and the log
+     * file agree, which is the property the error-handling document promises.
+     */
+    public void appendLogLine(String line) {
+        appendLog(line);
+    }
+
+    /**
+     * Emits a localised note through the shared logger instead of into the pane.
+     *
+     * <p>The pane is a view of the log, not a second log: the documented promise is
+     * that it shows the same lines the file does, and a line written only to the pane
+     * would exist in one place and not the other. So a UI event that deserves a log
+     * entry is logged, the logger fans it out to the pane and the file together, and
+     * the wording is looked up here — which keeps the entry readable while staying in
+     * the log's own format.
+     */
+    private void logThroughLogger(String messageKey, Object... args) {
+        context.logger().info(Messages.get(messageKey, args));
+    }
+
     private Stage stageOf() {
-        return (Stage) root.getScene().getWindow();
+        var scene = root.getScene();
+        return scene == null ? null : (Stage) scene.getWindow();
     }
 
     private static Path pathOf(String text) {
@@ -753,8 +1094,8 @@ public final class MainController {
 
     private static String labelOf(VersionType type) {
         return switch (type) {
-            case RELEASE -> "正式版";
-            case SNAPSHOT -> "快照";
+            case RELEASE -> Messages.get("version.release");
+            case SNAPSHOT -> Messages.get("version.snapshot");
             case OLD_BETA -> "Beta";
             case OLD_ALPHA -> "Alpha";
         };

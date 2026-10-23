@@ -151,29 +151,32 @@ public final class HttpFetcher {
         } catch (java.net.http.HttpConnectTimeoutException e) {
             return BytesResult.failed(new AppError(
                     ErrorType.TIMEOUT,
-                    "连接 " + uri.getHost() + " 超时",
+                    "err.http.connectTimeout",
+                    java.util.List.of(String.valueOf(uri.getHost())),
                     "connect timeout", e), -1);
         } catch (java.net.http.HttpTimeoutException e) {
             return BytesResult.failed(new AppError(
                     ErrorType.TIMEOUT,
-                    "从 " + uri.getHost() + " 读取超时",
+                    "err.http.readTimeout",
+                    java.util.List.of(String.valueOf(uri.getHost())),
                     "request timeout", e), -1);
         } catch (java.net.ConnectException e) {
             return BytesResult.failed(new AppError(
                     ErrorType.NETWORK_UNREACHABLE,
-                    "无法连接到 " + uri.getHost(),
+                    "err.http.unreachable",
+                    java.util.List.of(String.valueOf(uri.getHost())),
                     "connect refused/unreachable", e), -1);
         } catch (java.io.IOException e) {
             // Also covers SSLHandshakeException, UnknownHostException, etc.
             return BytesResult.failed(AppError.of(
                     ErrorType.NETWORK_UNREACHABLE,
-                    "访问 " + uri.getHost() + " 失败",
-                    e), -1);
+                    "err.http.failed",
+                    e, uri.getHost()), -1);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return BytesResult.failed(new AppError(
                     ErrorType.CANCELLED,
-                    "操作已中断",
+                    "err.interrupted",
                     "interrupted during fetch", e), -1);
         }
 
@@ -190,10 +193,11 @@ public final class HttpFetcher {
             if (outcome.bytes() == null) {
                 return BytesResult.failed(watchdog.stalled()
                         ? new AppError(ErrorType.TIMEOUT,
-                                "从 " + uri.getHost() + " 读取停滞",
+                                "err.http.stalled",
+                                java.util.List.of(String.valueOf(uri.getHost())),
                                 watchdog.describe(outcome.total()))
                         : new AppError(ErrorType.HTTP_ERROR,
-                                "服务端返回的文件异常巨大",
+                                "err.http.tooLarge",
                                 "body exceeds " + maxBytes + " bytes from " + uri.getHost()),
                         status);
             }
@@ -205,13 +209,14 @@ public final class HttpFetcher {
             // next mirror.
             if (watchdog != null && watchdog.stalled()) {
                 return BytesResult.failed(new AppError(ErrorType.TIMEOUT,
-                        "从 " + uri.getHost() + " 读取停滞",
+                        "err.http.stalled",
+                        java.util.List.of(String.valueOf(uri.getHost())),
                         watchdog.describe(0), e), status);
             }
             return BytesResult.failed(AppError.of(
                     ErrorType.NETWORK_UNREACHABLE,
-                    "读取 " + uri.getHost() + " 的响应失败",
-                    e), -1);
+                    "err.http.readFailed",
+                    e, uri.getHost()), -1);
         } finally {
             if (watchdog != null) {
                 watchdog.close();
@@ -273,7 +278,7 @@ public final class HttpFetcher {
     private static AppError notSecure(URI uri) {
         return new AppError(
                 ErrorType.INTERNAL_ERROR,
-                "拒绝使用非加密来源",
+                "err.http.notSecure",
                 "non-https URI: " + uri.getHost());
     }
 
@@ -281,30 +286,34 @@ public final class HttpFetcher {
         if (status == 404) {
             return new AppError(
                     ErrorType.NOT_FOUND,
-                    "该版本或文件在 " + uri.getHost() + " 上不存在",
+                    "err.http.notFound",
+                    java.util.List.of(String.valueOf(uri.getHost())),
                     "HTTP 404 for " + uri.getPath());
         }
         if (status == 401 || status == 403) {
             return new AppError(
                     ErrorType.HTTP_ERROR,
-                    "服务端拒绝访问（" + status + "）",
+                    "err.http.forbidden",
+                    java.util.List.of(status),
                     "HTTP " + status + " for " + uri.getHost(), null);
         }
         if (status == 429) {
             return new AppError(
                     ErrorType.HTTP_ERROR,
-                    "请求过于频繁，请稍后重试",
+                    "err.http.tooManyRequests",
                     "HTTP 429 from " + uri.getHost(), null);
         }
         if (status >= 500) {
             return new AppError(
                     ErrorType.HTTP_ERROR,
-                    "服务端错误（" + status + "）",
+                    "err.http.serverError",
+                    java.util.List.of(status),
                     "HTTP " + status + " from " + uri.getHost(), null);
         }
         return new AppError(
                 ErrorType.HTTP_ERROR,
-                "意外的响应状态（" + status + "）",
+                "err.http.unexpectedStatus",
+                java.util.List.of(status),
                 "HTTP " + status + " for " + uri.getPath(), null);
     }
 

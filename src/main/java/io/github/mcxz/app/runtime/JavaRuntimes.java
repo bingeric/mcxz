@@ -2,8 +2,11 @@ package io.github.mcxz.app.runtime;
 
 import io.github.mcxz.app.domain.AppError;
 import io.github.mcxz.app.domain.ErrorType;
+import io.github.mcxz.app.domain.Note;
+import io.github.mcxz.app.i18n.Messages;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.List;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
@@ -94,23 +97,23 @@ public final class JavaRuntimes {
         if (find().isEmpty()) {
             return Optional.of(new AppError(
                     ErrorType.JAVA_RUNTIME_UNSUPPORTED,
-                    "找不到可用的 Java 运行时",
-                    "无法定位当前 JVM 的 java 可执行文件，模组加载器安装需要它"));
+                    "err.runtime.noJava",
+                    "cannot locate the java executable of the running JVM",
+                    null));
         }
         return Optional.empty();
     }
 
     /**
-     * A human-readable warning when the running JVM is older than the game needs.
+     * A warning note when the running JVM is older than the game needs.
      *
-     * @return a warning line, or empty when there is nothing to warn about
+     * @return a warning note, or empty when there is nothing to warn about
      */
-    public static Optional<String> gameRuntimeWarning(int requiredJavaMajor) {
+    public static Optional<Note> gameRuntimeWarning(int requiredJavaMajor) {
         Objects.requireNonNull(requiredJavaMajor, "requiredJavaMajor");
         int current = currentFeatureRelease();
         if (requiredJavaMajor > 0 && current < requiredJavaMajor) {
-            return Optional.of("该版本需要 Java " + requiredJavaMajor
-                    + " 才能启动游戏，当前运行的是 Java " + current + "（安装不受影响）");
+            return Optional.of(Note.of("note.runtime.javaTooOld", requiredJavaMajor, current));
         }
         return Optional.empty();
     }
@@ -123,7 +126,8 @@ public final class JavaRuntimes {
     public static AppError spawnError(String what, IOException cause) {
         return new AppError(
                 ErrorType.LOADER_INSTALL_FAILED,
-                "无法启动" + what,
+                "err.runtime.spawn",
+                List.<Object>of(what),
                 cause.getClass().getSimpleName() + ": " + cause.getMessage(),
                 cause);
     }

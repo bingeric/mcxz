@@ -95,11 +95,11 @@ class InstallPlanTest {
     @DisplayName("WriteTextStep paths may not escape the game directory")
     void writeTextStepPathIsRelative() {
         assertThrows(IllegalArgumentException.class,
-                () -> new InstallPlan.WriteTextStep("/etc/passwd", "{}", "test"));
+                () -> new InstallPlan.WriteTextStep("/etc/passwd", "{}", Note.of("step.writeFile", "x")));
         assertThrows(IllegalArgumentException.class,
-                () -> new InstallPlan.WriteTextStep("versions\\x\\x.json", "{}", "test"));
+                () -> new InstallPlan.WriteTextStep("versions\\x\\x.json", "{}", Note.of("step.writeFile", "x")));
         assertThrows(IllegalArgumentException.class,
-                () -> new InstallPlan.WriteTextStep("", "{}", "test"));
+                () -> new InstallPlan.WriteTextStep("", "{}", Note.of("step.writeFile", "x")));
     }
 
     @Test

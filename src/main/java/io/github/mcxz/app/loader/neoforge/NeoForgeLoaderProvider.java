@@ -127,7 +127,7 @@ public final class NeoForgeLoaderProvider implements LoaderProvider {
         if (jar.length == 0) {
             throw new MetadataFetcher.MetadataIOException(
                     "empty installer jar for " + installerPath,
-                    new AppError(ErrorType.METADATA_INVALID, "加载器安装包为空", installerUri.toString()));
+                    new AppError(ErrorType.METADATA_INVALID, "err.installer.empty", installerUri.toString()));
         }
         String published = publishedSha1(candidates);
         String actual = sha1(jar);
@@ -135,8 +135,8 @@ public final class NeoForgeLoaderProvider implements LoaderProvider {
             throw new MetadataFetcher.MetadataIOException(
                     "installer sha1 mismatch: expected " + published + " but was " + actual,
                     new AppError(ErrorType.CHECKSUM_MISMATCH,
-                            "加载器安装包校验失败",
-                            installerUri + "（期望 " + published + "，实际 " + actual + "）"));
+                            "err.installer.checksumFailed",
+                            installerUri + " (expected " + published + ", actual " + actual + ")"));
         }
 
         InstallerProfile profile;
@@ -146,14 +146,13 @@ public final class NeoForgeLoaderProvider implements LoaderProvider {
             throw new MetadataFetcher.MetadataIOException(
                     "installer jar metadata unreadable: " + e.getMessage(),
                     new AppError(ErrorType.METADATA_INVALID,
-                            "无法读取加载器安装包内的元数据", e.getMessage(), e));
+                            "err.installer.unreadable", e.getMessage(), e));
         }
         if (!profile.minecraftVersion().equalsIgnoreCase(mc)) {
             // Cross-check the folded version scheme against what the artifact says
             // rather than trusting the arithmetic: a wrong pairing here would patch
             // the wrong game version.
-            throw new IOException("NeoForge " + loader + " 针对的是 Minecraft "
-                    + profile.minecraftVersion() + "，与请求的 " + mc + " 不一致");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.mcMismatch", profile.minecraftVersion(), mc));
         }
 
         List<ManagedFile> files = new ArrayList<>();
@@ -171,7 +170,7 @@ public final class NeoForgeLoaderProvider implements LoaderProvider {
         steps.add(new InstallPlan.WriteTextStep(
                 "versions/" + versionId + "/" + versionId + ".json",
                 ForgeLoaderProvider.normalizedProfile(profile.versionJson(), versionId),
-                "写入 NeoForge 启动配置 " + versionId));
+                io.github.mcxz.app.domain.Note.of("step.writeLoaderJson", "NeoForge")));
         steps.addAll(ForgeLoaderProvider.processorSteps(
                 complete, mc, installerPath, SUPPORTS_SKIP_IF_EXISTS));
 
@@ -211,7 +210,7 @@ public final class NeoForgeLoaderProvider implements LoaderProvider {
         if (candidates.isEmpty()) {
             throw new MetadataFetcher.MetadataIOException(
                     "no candidate for installer sha1 sidecar",
-                    new AppError(ErrorType.NOT_FOUND, "找不到加载器安装包的校验文件", "", null));
+                    new AppError(ErrorType.NOT_FOUND, "err.installer.noSidecar", "", null));
         }
         List<URI> sidecarCandidates = candidates.stream()
                 .map(LoaderSupport::sidecarSha1Url)
@@ -224,12 +223,12 @@ public final class NeoForgeLoaderProvider implements LoaderProvider {
             throw new MetadataFetcher.MetadataIOException(
                     "installer sha1 sidecar unavailable: " + first,
                     new AppError(ErrorType.METADATA_INVALID,
-                            "无法校验加载器安装包", first.toString(), e));
+                            "err.installer.unverifiable", first.toString(), e));
         }
         if (published.isEmpty()) {
             throw new MetadataFetcher.MetadataIOException(
                     "installer sha1 sidecar empty: " + first,
-                    new AppError(ErrorType.METADATA_INVALID, "无法校验加载器安装包", first.toString()));
+                    new AppError(ErrorType.METADATA_INVALID, "err.installer.unverifiable", first.toString()));
         }
         return published;
     }
@@ -246,7 +245,7 @@ public final class NeoForgeLoaderProvider implements LoaderProvider {
         }
         throw last == null
                 ? new MetadataFetcher.MetadataIOException("no sidecar candidate answered",
-                        new AppError(ErrorType.NOT_FOUND, "找不到加载器安装包的校验文件", "", null))
+                        new AppError(ErrorType.NOT_FOUND, "err.installer.noSidecar", "", null))
                 : last;
     }
 
@@ -268,7 +267,7 @@ public final class NeoForgeLoaderProvider implements LoaderProvider {
         if (trimmed.isEmpty()) {
             throw new MetadataFetcher.MetadataIOException(
                     "blank " + what,
-                    new AppError(ErrorType.INCOMPATIBLE_VERSION, "加载器版本不能为空", what));
+                    new AppError(ErrorType.INCOMPATIBLE_VERSION, "err.loader.versionRequired", what));
         }
         return trimmed;
     }

@@ -1,5 +1,7 @@
 package io.github.mcxz.app.source;
 
+import io.github.mcxz.app.i18n.Messages;
+
 import io.github.mcxz.app.domain.DownloadSource;
 import io.github.mcxz.app.domain.ResourceKind;
 import java.net.URI;
@@ -29,7 +31,7 @@ public final class DefaultSourceResolver implements SourceResolver {
     /** Official Mojang endpoints. */
     public static final DownloadSource MOJANG = new DownloadSource(
             "mojang",
-            "Mojang 官方",
+            Messages.get("source.mojang"),
             URI.create("https://piston-meta.mojang.com/"),
             SourceResolver.kinds(
                     ResourceKind.VERSION_MANIFEST,
@@ -41,7 +43,7 @@ public final class DefaultSourceResolver implements SourceResolver {
     /** Official Mojang asset CDN, kept separate because it is a different host. */
     public static final DownloadSource MOJANG_RESOURCES = new DownloadSource(
             "mojang-resources",
-            "Mojang 资源 CDN",
+            Messages.get("source.mojangResources"),
             URI.create("https://resources.download.minecraft.net/"),
             SourceResolver.kinds(ResourceKind.ASSET),
             0,
@@ -50,7 +52,7 @@ public final class DefaultSourceResolver implements SourceResolver {
     /** BMCLAPI mirror. Only the routes in {@link #MIRROR_ROUTES} use it. */
     public static final DownloadSource BMCLAPI = new DownloadSource(
             "bmclapi",
-            "BMCLAPI 镜像",
+            Messages.get("source.bmclapi"),
             URI.create("https://bmclapi2.bangbang93.com/"),
             SourceResolver.kinds(
                     ResourceKind.VERSION_MANIFEST,
@@ -66,7 +68,7 @@ public final class DefaultSourceResolver implements SourceResolver {
     /** Official Fabric metadata. */
     public static final DownloadSource FABRIC_OFFICIAL = new DownloadSource(
             "fabric-official",
-            "Fabric 官方",
+            Messages.get("source.fabricOfficial"),
             URI.create("https://meta.fabricmc.net/"),
             SourceResolver.kinds(ResourceKind.LOADER_METADATA),
             0,
@@ -75,7 +77,7 @@ public final class DefaultSourceResolver implements SourceResolver {
     /** Official Quilt metadata. */
     public static final DownloadSource QUILT_OFFICIAL = new DownloadSource(
             "quilt-official",
-            "Quilt 官方",
+            Messages.get("source.quiltOfficial"),
             URI.create("https://meta.quiltmc.org/"),
             SourceResolver.kinds(ResourceKind.LOADER_METADATA),
             0,
@@ -84,7 +86,7 @@ public final class DefaultSourceResolver implements SourceResolver {
     /** Official Forge Maven. Slow from some networks but authoritative. */
     public static final DownloadSource FORGE_OFFICIAL = new DownloadSource(
             "forge-official",
-            "Forge 官方 Maven",
+            Messages.get("source.forgeOfficial"),
             URI.create("https://maven.minecraftforge.net/"),
             SourceResolver.kinds(
                     ResourceKind.LOADER_METADATA,
@@ -96,7 +98,7 @@ public final class DefaultSourceResolver implements SourceResolver {
     /** Official NeoForged Maven. */
     public static final DownloadSource NEOFORGE_OFFICIAL = new DownloadSource(
             "neoforge-official",
-            "NeoForged 官方 Maven",
+            Messages.get("source.neoforgeOfficial"),
             URI.create("https://maven.neoforged.net/releases/"),
             SourceResolver.kinds(
                     ResourceKind.LOADER_METADATA,
@@ -178,21 +180,27 @@ public final class DefaultSourceResolver implements SourceResolver {
         // so it is handled by resolve() rather than by prefix substitution.
     }
 
-    private final boolean mirrorEnabled;
+    private volatile io.github.mcxz.app.domain.SourceMode mode;
     private final Map<ResourceKind, List<DownloadSource>> byKind = new EnumMap<>(ResourceKind.class);
 
     /** Creates a resolver that prefers official sources everywhere. */
     public static DefaultSourceResolver officialOnly() {
-        return new DefaultSourceResolver(false);
+        return new DefaultSourceResolver(io.github.mcxz.app.domain.SourceMode.OFFICIAL_FIRST);
     }
 
     /** Creates a resolver that uses the mirror for verified routes only. */
     public static DefaultSourceResolver withMirror() {
-        return new DefaultSourceResolver(true);
+        return new DefaultSourceResolver(io.github.mcxz.app.domain.SourceMode.AUTO);
     }
 
-    private DefaultSourceResolver(boolean mirrorEnabled) {
-        this.mirrorEnabled = mirrorEnabled;
+    /** Creates a resolver for an explicit user-visible mode. */
+    public static DefaultSourceResolver forMode(io.github.mcxz.app.domain.SourceMode mode) {
+        return new DefaultSourceResolver(
+                mode == null ? io.github.mcxz.app.domain.SourceMode.AUTO : mode);
+    }
+
+    private DefaultSourceResolver(io.github.mcxz.app.domain.SourceMode mode) {
+        this.mode = mode;
         register(ResourceKind.VERSION_MANIFEST, MOJANG, BMCLAPI);
         register(ResourceKind.VERSION_JSON, MOJANG, BMCLAPI);
         register(ResourceKind.CLIENT_JAR, MOJANG, BMCLAPI);
@@ -209,12 +217,38 @@ public final class DefaultSourceResolver implements SourceResolver {
     }
 
     public boolean isMirrorEnabled() {
-        return mirrorEnabled;
+        return mode != io.github.mcxz.app.domain.SourceMode.OFFICIAL_FIRST;
+    }
+
+    /** The mode this resolver was built for. */
+    public io.github.mcxz.app.domain.SourceMode mode() {
+        return mode;
+    }
+
+    /**
+     * Changes the mode for every request made from now on.
+     *
+     * <p>The resolver is shared by the download engine, the metadata service and
+     * every loader provider, so re-creating it would mean rebuilding the whole
+     * application context. Re-pointing one volatile field is what makes the
+     * setting changeable while the window is open.
+     */
+    public void setMode(io.github.mcxz.app.domain.SourceMode newMode) {
+        this.mode = newMode == null ? io.github.mcxz.app.domain.SourceMode.AUTO : newMode;
     }
 
     @Override
     public boolean useMirrors() {
-        return mirrorEnabled;
+        return isMirrorEnabled();
+    }
+
+    /**
+     * "Mirror first" is an explicit user choice, so it wins over the measured
+     * per-route preference in {@link #preferOfficialFirst}.
+     */
+    @Override
+    public boolean preferMirrorFirst() {
+        return mode == io.github.mcxz.app.domain.SourceMode.MIRROR_FIRST;
     }
 
     @Override
@@ -223,7 +257,7 @@ public final class DefaultSourceResolver implements SourceResolver {
         if (sources == null) {
             throw new IllegalArgumentException("no sources registered for " + kind);
         }
-        if (mirrorEnabled) {
+        if (isMirrorEnabled()) {
             return sources;
         }
         return sources.stream()
@@ -386,7 +420,7 @@ public final class DefaultSourceResolver implements SourceResolver {
      */
     public static final DownloadSource CREEPERHOST = new DownloadSource(
             "creeperhost",
-            "CreeperHost Maven 代理",
+            Messages.get("source.creeperhost"),
             URI.create("https://maven.creeperhost.net/"),
             SourceResolver.kinds(
                     ResourceKind.LOADER_METADATA,

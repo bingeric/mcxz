@@ -43,7 +43,7 @@ public final class MetadataService {
         private final AppError error;
 
         MetadataFetchException(AppError error) {
-            super(error.detail().isBlank() ? error.message() : error.detail());
+            super(error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH));
             this.error = error;
         }
 
@@ -83,7 +83,7 @@ public final class MetadataService {
         try {
             VersionManifest manifest = VersionManifest.parse(json);
             cache.put(key, json);
-            logger.info("版本清单加载完成，共 " + manifest.versions().size() + " 个版本，最新正式版 "
+            logger.info("Version manifest loaded: " + manifest.versions().size() + " versions, latest release "
                     + manifest.latestRelease());
             return manifest;
         } catch (MetadataMapper.MetadataException e) {
@@ -110,7 +110,7 @@ public final class MetadataService {
                 cache.remove(key);
             }
         }
-        String json = fetchFromManifestUrl(version, preferMirror, "版本 JSON " + version.id());
+        String json = fetchFromManifestUrl(version, preferMirror, "version json " + version.id());
         try {
             VersionJson parsed = VersionJson.parse(json);
             if (!parsed.id().equals(version.id())) {
@@ -118,8 +118,8 @@ public final class MetadataService {
                 // id mismatch would otherwise install a different game version.
                 throw new MetadataFetchException(new AppError(
                         ErrorType.METADATA_INVALID,
-                        "版本元数据内容与请求不符",
-                        "请求 " + version.id() + "，实际返回 " + parsed.id()));
+                        "err.metadata.versionMismatch",
+                        io.github.mcxz.app.i18n.Messages.english("err.metadata.versionMismatchDetail", version.id(), parsed.id())));
             }
             cache.put(key, json);
             return parsed;
@@ -135,7 +135,7 @@ public final class MetadataService {
         if (descriptor == null || !descriptor.hasUrl()) {
             throw new MetadataFetchException(new AppError(
                     ErrorType.METADATA_INVALID,
-                    "该版本没有资源索引",
+                    "err.metadata.noAssetIndex",
                     "asset index missing for version json"));
         }
         String key = "assets:" + descriptor.id();
@@ -147,12 +147,12 @@ public final class MetadataService {
                 cache.remove(key);
             }
         }
-        String json = fetchAbsolute(URI.create(descriptor.url()), preferMirror, "资源索引 " + descriptor.id());
+        String json = fetchAbsolute(URI.create(descriptor.url()), preferMirror, "asset index " + descriptor.id());
         try {
             AssetIndexFile index = AssetIndexFile.parse(json, descriptor.id());
             cache.put(key, json);
-            logger.info("资源索引 " + index.id() + " 共 " + index.size() + " 项，"
-                    + index.distinctObjects().size() + " 个唯一对象");
+            logger.info("Asset index " + index.id() + " has " + index.size() + " entries and "
+                    + index.distinctObjects().size() + " distinct objects");
             return index;
         } catch (MetadataMapper.MetadataException e) {
             throw new MetadataFetchException(e.error());
@@ -174,7 +174,7 @@ public final class MetadataService {
             official = URI.create(version.url());
         } catch (IllegalArgumentException e) {
             throw new MetadataFetchException(new AppError(
-                    ErrorType.METADATA_INVALID, "版本清单中的地址无法解析", version.url(), e));
+                    ErrorType.METADATA_INVALID, "err.metadata.manifestUrl", version.url(), e));
         }
         return fetchAbsolute(official, preferMirror, what);
     }
@@ -213,7 +213,7 @@ public final class MetadataService {
         }
         if (candidates.isEmpty()) {
             throw new MetadataFetchException(new AppError(
-                    ErrorType.NOT_FOUND, "找不到可用的下载源", group + "/" + path));
+                    ErrorType.NOT_FOUND, "err.metadata.noSource", group + "/" + path));
         }
         return fetchCandidates(candidates, what);
     }
@@ -222,18 +222,19 @@ public final class MetadataService {
             throws MetadataFetchException {
         AppError last = null;
         for (URI candidate : candidates) {
-            logger.debug("获取" + what + "：" + candidate.getHost() + candidate.getPath());
+            logger.debug("Fetching " + what + ": " + candidate.getHost() + candidate.getPath());
             HttpFetcher.FetchResult result = fetcher.fetchText(candidate);
             if (result.ok()) {
                 return result.text();
             }
             AppError error = result.error();
-            logger.warn("获取" + what + "失败（" + candidate.getHost() + "）："
-                    + (error == null ? "未知错误" : error.message()));
+            logger.warn("Failed to fetch " + what + " from " + candidate.getHost() + ": "
+                    + (error == null ? "unknown error" : error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH)));
             last = error;
         }
         throw new MetadataFetchException(last == null
-                ? new AppError(ErrorType.NETWORK_UNREACHABLE, "无法获取" + what, "no candidate succeeded")
+                ? new AppError(ErrorType.NETWORK_UNREACHABLE, "err.metadata.fetchFailed",
+                        java.util.List.<Object>of(what), "no candidate succeeded", null)
                 : last);
     }
 

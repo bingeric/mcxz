@@ -81,7 +81,7 @@ public final class FileDownloader {
         try {
             Files.createDirectories(tempFile.getParent());
         } catch (IOException e) {
-            return Outcome.failed(StagingArea.ioError("创建临时目录", e));
+            return Outcome.failed(StagingArea.ioError("err.io.createTempDirectory", e));
         }
 
         HttpRequest request;
@@ -93,7 +93,8 @@ public final class FileDownloader {
                     .build();
         } catch (IllegalArgumentException e) {
             return Outcome.failed(new AppError(
-                    ErrorType.INTERNAL_ERROR, "下载地址无效", String.valueOf(e.getMessage()), e));
+                    ErrorType.INTERNAL_ERROR, "err.download.invalidUrl",
+                    String.valueOf(e.getMessage()), e));
         }
 
         try {
@@ -115,7 +116,7 @@ public final class FileDownloader {
                 closeQuietly(response.body());
                 return Outcome.failed(new AppError(
                         ErrorType.CHECKSUM_MISMATCH,
-                        "下载源返回的文件大小与元数据不符",
+                        "err.download.sizeMismatch",
                         "expected " + integrity.size() + " got " + contentLength
                                 + " from " + url.getHost()));
             }
@@ -124,7 +125,7 @@ public final class FileDownloader {
             if (written < 0) {
                 deleteQuietly(tempFile);
                 return Outcome.failed(new AppError(
-                        ErrorType.CANCELLED, "下载已取消", "cancelled by user"));
+                        ErrorType.CANCELLED, "err.download.cancelled", "cancelled by user"));
             }
 
             Optional<AppError> verifyError = verify(tempFile, integrity, written);
@@ -138,28 +139,28 @@ public final class FileDownloader {
             deleteQuietly(tempFile);
             return Outcome.failed(new AppError(
                     ErrorType.TIMEOUT,
-                    "下载停滞，正在重试",
+                    "err.download.stalled",
                     "no data for " + STALL_TIMEOUT.toSeconds() + "s after "
                             + e.bytesReceived() + " bytes from " + url.getHost(),
                     e));
         } catch (java.net.http.HttpConnectTimeoutException e) {
             return Outcome.failed(new AppError(
-                    ErrorType.TIMEOUT, "连接下载源超时", "connect timeout", e));
+                    ErrorType.TIMEOUT, "err.download.connectTimeout", "connect timeout", e));
         } catch (java.net.http.HttpTimeoutException e) {
             deleteQuietly(tempFile);
             return Outcome.failed(new AppError(
-                    ErrorType.TIMEOUT, "下载超时", "read timeout", e));
+                    ErrorType.TIMEOUT, "err.download.timeout", "read timeout", e));
         } catch (IOException e) {
             deleteQuietly(tempFile);
             return Outcome.failed(AppError.of(
                     ErrorType.NETWORK_UNREACHABLE,
-                    "下载失败：" + url.getHost(),
-                    e));
+                    "err.download.failed",
+                    e, url.getHost()));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             deleteQuietly(tempFile);
             return Outcome.failed(new AppError(
-                    ErrorType.CANCELLED, "下载已中断", "interrupted", e));
+                    ErrorType.CANCELLED, "err.download.interrupted", "interrupted", e));
         }
     }
 
@@ -271,7 +272,7 @@ public final class FileDownloader {
         if (integrity.hasSize() && written != integrity.size()) {
             return Optional.of(new AppError(
                     ErrorType.CHECKSUM_MISMATCH,
-                    "下载的文件不完整",
+                    "err.download.incomplete",
                     "expected " + integrity.size() + " bytes, wrote " + written));
         }
         try {
@@ -280,7 +281,7 @@ public final class FileDownloader {
                 if (!actual.equalsIgnoreCase(integrity.sha1())) {
                     return Optional.of(new AppError(
                             ErrorType.CHECKSUM_MISMATCH,
-                            "文件校验失败（SHA-1 不匹配）",
+                            "err.download.sha1Mismatch",
                             "expected " + integrity.sha1() + " got " + actual));
                 }
             }
@@ -289,13 +290,13 @@ public final class FileDownloader {
                 if (!actual.equalsIgnoreCase(integrity.sha256())) {
                     return Optional.of(new AppError(
                             ErrorType.CHECKSUM_MISMATCH,
-                            "文件校验失败（SHA-256 不匹配）",
+                            "err.download.sha256Mismatch",
                             "expected " + integrity.sha256() + " got " + actual));
                 }
             }
             return Optional.empty();
         } catch (IOException e) {
-            return Optional.of(StagingArea.ioError("校验文件", e));
+            return Optional.of(StagingArea.ioError("err.io.verify", e));
         }
     }
 
@@ -303,19 +304,22 @@ public final class FileDownloader {
         if (status == 404) {
             return new AppError(
                     ErrorType.NOT_FOUND,
-                    "文件在 " + url.getHost() + " 上不存在",
+                    "err.download.notFound",
+                    java.util.List.of(String.valueOf(url.getHost())),
                     "HTTP 404 for " + url.getPath());
         }
         if (status == 429) {
             return new AppError(
-                    ErrorType.HTTP_ERROR, "请求过于频繁，请稍后重试", "HTTP 429");
+                    ErrorType.HTTP_ERROR, "err.download.tooManyRequests", "HTTP 429");
         }
         if (status >= 500) {
             return new AppError(
-                    ErrorType.HTTP_ERROR, "下载源服务端错误（" + status + "）", "HTTP " + status);
+                    ErrorType.HTTP_ERROR, "err.download.serverError",
+                    java.util.List.of(status), "HTTP " + status);
         }
         return new AppError(
-                ErrorType.HTTP_ERROR, "下载请求被拒绝（" + status + "）", "HTTP " + status);
+                ErrorType.HTTP_ERROR, "err.download.rejected",
+                java.util.List.of(status), "HTTP " + status);
     }
 
     private static void deleteQuietly(Path path) {

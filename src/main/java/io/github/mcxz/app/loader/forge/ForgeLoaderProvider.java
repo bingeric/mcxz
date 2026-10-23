@@ -153,7 +153,7 @@ public final class ForgeLoaderProvider implements LoaderProvider {
         steps.add(new InstallPlan.WriteTextStep(
                 "versions/" + versionId + "/" + versionId + ".json",
                 normalizedProfile(profile.versionJson(), versionId),
-                "写入 Forge 启动配置 " + versionId));
+                io.github.mcxz.app.domain.Note.of("step.writeLoaderJson", "Forge")));
         steps.addAll(processorSteps(actual, mc, installerPath, true));
 
         return new LoaderAddition(files, steps, requiredJavaMajor(profile.versionJson(), mc));
@@ -250,7 +250,7 @@ public final class ForgeLoaderProvider implements LoaderProvider {
                 libraries.add(Library.parse(entry));
             }
         } catch (MetadataMapper.MetadataException e) {
-            throw new IOException("Forge 启动配置里的 libraries 无法解析：" + e.getMessage(), e);
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.libraryListFailed", "Forge", String.valueOf(e.getMessage())), e);
         }
         return List.copyOf(libraries);
     }
@@ -298,7 +298,7 @@ public final class ForgeLoaderProvider implements LoaderProvider {
         if (jar.length == 0) {
             throw new MetadataFetcher.MetadataIOException(
                     "empty installer jar for " + installerPath,
-                    new AppError(ErrorType.METADATA_INVALID, "加载器安装包为空", installerUri.toString()));
+                    new AppError(ErrorType.METADATA_INVALID, "err.installer.empty", installerUri.toString()));
         }
         String published = publishedSha1(candidates);
         String actual = sha1(jar);
@@ -306,8 +306,8 @@ public final class ForgeLoaderProvider implements LoaderProvider {
             throw new MetadataFetcher.MetadataIOException(
                     "installer sha1 mismatch: expected " + published + " but was " + actual,
                     new AppError(ErrorType.CHECKSUM_MISMATCH,
-                            "加载器安装包校验失败",
-                            installerUri + "（期望 " + published + "，实际 " + actual + "）"));
+                            "err.installer.checksumFailed",
+                            installerUri + " (expected " + published + ", actual " + actual + ")"));
         }
         InstallerProfile profile;
         try {
@@ -315,11 +315,10 @@ public final class ForgeLoaderProvider implements LoaderProvider {
         } catch (IOException e) {
             throw new MetadataFetcher.MetadataIOException(
                     "installer jar metadata unreadable: " + e.getMessage(),
-                    new AppError(ErrorType.METADATA_INVALID, "无法读取加载器安装包内的元数据", e.getMessage(), e));
+                    new AppError(ErrorType.METADATA_INVALID, "err.installer.unreadable", e.getMessage(), e));
         }
         if (!profile.minecraftVersion().equalsIgnoreCase(mc)) {
-            throw new IOException("Forge 安装包针对的是 " + profile.minecraftVersion()
-                    + "，与请求的 " + mc + " 不一致");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.mcMismatch", profile.minecraftVersion(), mc));
         }
         // The profile's own id is normalised when the JSON is written, so a vendor
         // id that does not match resultingVersionId is not an error here.
@@ -362,7 +361,7 @@ public final class ForgeLoaderProvider implements LoaderProvider {
         if (candidates.isEmpty()) {
             throw new MetadataFetcher.MetadataIOException(
                     "no candidate for installer sha1 sidecar",
-                    new AppError(ErrorType.NOT_FOUND, "找不到加载器安装包的校验文件", "", null));
+                    new AppError(ErrorType.NOT_FOUND, "err.installer.noSidecar", "", null));
         }
         List<URI> sidecarCandidates = candidates.stream()
                 .map(LoaderSupport::sidecarSha1Url)
@@ -377,12 +376,12 @@ public final class ForgeLoaderProvider implements LoaderProvider {
             throw new MetadataFetcher.MetadataIOException(
                     "installer sha1 sidecar unavailable: " + first,
                     new AppError(ErrorType.METADATA_INVALID,
-                            "无法校验加载器安装包", first.toString(), e));
+                            "err.installer.unverifiable", first.toString(), e));
         }
         if (published.isEmpty()) {
             throw new MetadataFetcher.MetadataIOException(
                     "installer sha1 sidecar empty: " + first,
-                    new AppError(ErrorType.METADATA_INVALID, "无法校验加载器安装包", first.toString()));
+                    new AppError(ErrorType.METADATA_INVALID, "err.installer.unverifiable", first.toString()));
         }
         return published;
     }
@@ -406,7 +405,7 @@ public final class ForgeLoaderProvider implements LoaderProvider {
         }
         throw last == null
                 ? new MetadataFetcher.MetadataIOException("no sidecar candidate answered",
-                        new AppError(ErrorType.NOT_FOUND, "找不到加载器安装包的校验文件", "", null))
+                        new AppError(ErrorType.NOT_FOUND, "err.installer.noSidecar", "", null))
                 : last;
     }
 
@@ -625,7 +624,7 @@ public final class ForgeLoaderProvider implements LoaderProvider {
         String jar = processor.jar() == null ? "" : processor.jar();
         int lastColon = jar.lastIndexOf(':');
         String artifact = lastColon < 0 ? jar : jar.substring(0, lastColon);
-        return artifact.isBlank() ? "Forge 后处理" : artifact;
+        return artifact.isBlank() ? io.github.mcxz.app.i18n.Messages.get("phase.forgePostProcess") : artifact;
     }
 
     /**
@@ -797,7 +796,7 @@ public final class ForgeLoaderProvider implements LoaderProvider {
         if (trimmed.isEmpty()) {
             throw new MetadataFetcher.MetadataIOException(
                     "blank " + what,
-                    new AppError(ErrorType.INVALID_TARGET_DIRECTORY, "加载器版本不能为空", what));
+                    new AppError(ErrorType.INVALID_TARGET_DIRECTORY, "err.loader.versionRequired", what));
         }
         return trimmed;
     }

@@ -2,6 +2,7 @@ package io.github.mcxz.app.loader.vanilla;
 
 import io.github.mcxz.app.domain.FileIntegrity;
 import io.github.mcxz.app.domain.ManagedFile;
+import io.github.mcxz.app.domain.Note;
 import io.github.mcxz.app.domain.ResourceKind;
 import io.github.mcxz.app.metadata.AssetIndexFile;
 import io.github.mcxz.app.metadata.Library;
@@ -66,7 +67,7 @@ public final class VanillaFileCollector {
             List<ManagedFile> files,
             String versionJsonText,
             int requiredJavaMajor,
-            List<String> warnings) {
+            List<Note> warnings) {
 
         public Collected {
             files = List.copyOf(files);
@@ -84,7 +85,7 @@ public final class VanillaFileCollector {
      */
     public Collected collect(VersionJson json, AssetIndexFile assetIndex, String rawJson) {
         List<ManagedFile> files = new ArrayList<>();
-        List<String> warnings = new ArrayList<>();
+        List<Note> warnings = new ArrayList<>();
         Set<String> seen = new HashSet<>();
 
         addVersionJson(files, seen, json, rawJson);
@@ -116,17 +117,17 @@ public final class VanillaFileCollector {
     }
 
     private void addClientJar(
-            List<ManagedFile> files, Set<String> seen, VersionJson json, List<String> warnings) {
+            List<ManagedFile> files, Set<String> seen, VersionJson json, List<Note> warnings) {
         JsonDownloads client = findClient(json);
         if (client == null) {
             // Every release since the beginning of the version JSON format has a
             // client download. Its absence means the document is not what we think.
-            warnings.add("版本 " + json.id() + " 的元数据没有客户端下载地址");
+            warnings.add(Note.of("note.client.noUrl", json.id()));
             return;
         }
         URI url = client.uri();
         if (url == null) {
-            warnings.add("版本 " + json.id() + " 的客户端下载地址无法解析");
+            warnings.add(Note.of("note.client.invalidUrl", json.id()));
             return;
         }
         add(files, seen, new ManagedFile(
@@ -160,7 +161,7 @@ public final class VanillaFileCollector {
     }
 
     private void addLibraries(
-            List<ManagedFile> files, Set<String> seen, VersionJson json, List<String> warnings) {
+            List<ManagedFile> files, Set<String> seen, VersionJson json, List<Note> warnings) {
         for (Library library : json.libraries()) {
             if (!library.applies(platform, features)) {
                 continue;
@@ -179,7 +180,7 @@ public final class VanillaFileCollector {
                 // A library with classifiers but no main artifact is normal for
                 // natives-only entries; anything else is worth a warning.
                 if (library.classifier().isEmpty() && library.nativeClassifierFor(platform).isEmpty()) {
-                    warnings.add("库 " + library.coordinate() + " 没有可下载内容，已跳过");
+                    warnings.add(Note.of("note.library.noDownloads", library.coordinate()));
                 }
             }
         }
@@ -194,7 +195,7 @@ public final class VanillaFileCollector {
      * here because old versions still need the first form.
      */
     private boolean collectNatives(
-            List<ManagedFile> files, Set<String> seen, Library library, List<String> warnings) {
+            List<ManagedFile> files, Set<String> seen, Library library, List<Note> warnings) {
         if (library.downloads() == null) {
             return false;
         }
@@ -207,8 +208,7 @@ public final class VanillaFileCollector {
         if (!nativeClassifier.isBlank()) {
             Library.Artifact nativeArtifact = classifiers.get(nativeClassifier);
             if (nativeArtifact == null) {
-                warnings.add("库 " + library.coordinate() + " 声明了原生分类器 " + nativeClassifier
-                        + " 但元数据中没有该构件");
+                warnings.add(Note.of("note.library.nativeMissing", library.coordinate(), nativeClassifier));
                 return false;
             }
             added |= addArtifact(files, seen, nativeArtifact, library.coordinate(), warnings);
@@ -221,19 +221,20 @@ public final class VanillaFileCollector {
             Set<String> seen,
             Library.Artifact artifact,
             String coordinate,
-            List<String> warnings) {
-        if (artifact == null || artifact.path().isBlank()) {
-            warnings.add("库 " + coordinate + " 缺少路径，已跳过");
+            List<Note> warnings) {
+        if (artifact.path() == null || artifact.path().isBlank()) {
+            warnings.add(Note.of("note.library.noPath", coordinate));
             return false;
         }
         String relativePath = "libraries/" + artifact.path();
         URI url = artifact.uri().orElse(null);
         if (url == null) {
-            if (!isUrlLessAllowed(coordinate)) {
-                warnings.add("库 " + coordinate + " 没有下载地址，且不在允许推导的清单内，已跳过");
+            if (isUrlLessAllowed(coordinate)) {
+                warnings.add(Note.of("note.library.noUrlGuessed", coordinate));
+            } else {
+                warnings.add(Note.of("note.library.noUrlSkipped", coordinate));
                 return false;
             }
-            warnings.add("库 " + coordinate + " 没有下载地址，将以 Maven 布局尝试");
         }
         add(files, seen, new ManagedFile(relativePath, artifact.integrity(), url, false));
         return true;
@@ -289,7 +290,7 @@ public final class VanillaFileCollector {
      * nothing, and the file is tiny. Missing metadata is a warning, not a failure.
      */
     private void addLoggingConfig(
-            List<ManagedFile> files, Set<String> seen, VersionJson json, List<String> warnings) {
+            List<ManagedFile> files, Set<String> seen, VersionJson json, List<Note> warnings) {
         var node = json.raw() == null ? null : json.raw().get("logging");
         if (node == null || !node.isObject()) {
             return;
@@ -305,7 +306,7 @@ public final class VanillaFileCollector {
         String id = io.github.mcxz.app.metadata.MetadataMapper.optionalText(fileNode, "id", "");
         String url = io.github.mcxz.app.metadata.MetadataMapper.optionalText(fileNode, "url", "");
         if (id.isBlank() || url.isBlank()) {
-            warnings.add("版本 " + json.id() + " 的日志配置缺少 id 或地址，已跳过");
+            warnings.add(Note.of("note.logConfig.skipped", json.id()));
             return;
         }
         String sha1 = io.github.mcxz.app.metadata.MetadataMapper.normalizeHex(
@@ -318,7 +319,7 @@ public final class VanillaFileCollector {
                     URI.create(url),
                     false));
         } catch (IllegalArgumentException e) {
-            warnings.add("版本 " + json.id() + " 的日志配置地址非法：" + url);
+            warnings.add(Note.of("note.logConfig.invalidUrl", json.id(), url));
         }
     }
 

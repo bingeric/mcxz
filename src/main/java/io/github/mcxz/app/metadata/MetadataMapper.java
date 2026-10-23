@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.mcxz.app.domain.AppError;
 import io.github.mcxz.app.domain.ErrorType;
 import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -35,12 +36,12 @@ public final class MetadataMapper {
         try {
             JsonNode node = MAPPER.readTree(json);
             if (node == null || node.isMissingNode()) {
-                throw new MetadataException(MetadataMapper.invalid(what, "文档为空"));
+                throw new MetadataException(MetadataMapper.invalid(what, "err.metadata.empty"));
             }
             return node;
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new MetadataException(
-                    MetadataMapper.invalid(what, "不是合法的 JSON：" + e.getOriginalMessage()), e);
+                    MetadataMapper.invalid(what, "err.metadata.invalidJson", e.getOriginalMessage()), e);
         }
     }
 
@@ -53,14 +54,14 @@ public final class MetadataMapper {
             throws MetadataException {
         JsonNode node = parent.get(field);
         if (node == null || node.isNull()) {
-            throw new MetadataException(invalid(what, "缺少字段 " + field));
+            throw new MetadataException(invalid(what, "err.metadata.missingField", field));
         }
         if (!node.isTextual()) {
-            throw new MetadataException(invalid(what, "字段 " + field + " 不是字符串"));
+            throw new MetadataException(invalid(what, "err.metadata.fieldNotString", field));
         }
         String value = node.asText();
         if (value.isBlank()) {
-            throw new MetadataException(invalid(what, "字段 " + field + " 为空"));
+            throw new MetadataException(invalid(what, "err.metadata.fieldEmpty", field));
         }
         return value;
     }
@@ -103,12 +104,19 @@ public final class MetadataMapper {
         return trimmed.startsWith("0x") ? trimmed.substring(2) : trimmed;
     }
 
-    /** Builds the typed error for a malformed metadata document. */
-    public static AppError invalid(String what, String reason) {
+    /**
+     * Builds the typed error for a malformed metadata document.
+     *
+     * <p>{@code what} names the document ("version json", "asset index") and is kept
+     * as the untranslated detail: it is a stable identifier that shows up in logs and
+     * bug reports, so translating it would make searches harder, not easier.
+     */
+    public static AppError invalid(String what, String messageKey, Object... args) {
         return new AppError(
                 ErrorType.METADATA_INVALID,
-                "版本元数据格式无法识别",
-                what + ": " + reason,
+                messageKey,
+                args.length == 0 ? List.of() : List.of(args),
+                what,
                 null);
     }
 
@@ -116,8 +124,9 @@ public final class MetadataMapper {
     public static MetadataException ioFailure(String what, IOException cause) {
         return new MetadataException(new AppError(
                 ErrorType.METADATA_INVALID,
-                "无法读取版本元数据",
-                what + ": " + cause.getMessage(),
+                "err.metadata.read",
+                List.of(),
+                what + ": " + cause.getClass().getSimpleName() + ": " + cause.getMessage(),
                 cause));
     }
 
@@ -126,12 +135,12 @@ public final class MetadataMapper {
         private final AppError error;
 
         public MetadataException(AppError error) {
-            super(error.detail() == null ? error.message() : error.detail());
+            super(error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH));
             this.error = error;
         }
 
         public MetadataException(AppError error, Throwable cause) {
-            super(error.detail() == null ? error.message() : error.detail(), cause);
+            super(error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH), cause);
             this.error = error;
         }
 

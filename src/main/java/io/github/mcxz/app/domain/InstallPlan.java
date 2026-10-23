@@ -273,9 +273,11 @@ public record InstallPlan(
      * @param relativePath target path relative to the game directory, {@code /}
      *     separated
      * @param content the exact text to write, UTF-8
-     * @param description what this document is, for the UI
+     * @param description what this document is, as a translatable note; the plan is
+     *     built before the user has necessarily picked a language, and it is
+     *     rendered only when shown
      */
-    public record WriteTextStep(String relativePath, String content, String description)
+    public record WriteTextStep(String relativePath, String content, Note description)
             implements InstallStep {
         public WriteTextStep {
             Objects.requireNonNull(relativePath, "relativePath");
@@ -287,12 +289,12 @@ public record InstallPlan(
                 throw new IllegalArgumentException(
                         "relativePath must be relative and '/' separated: " + relativePath);
             }
-            description = description == null ? "" : description;
+            description = description == null ? Note.of("step.writeFile", relativePath) : description;
         }
 
         @Override
         public String describe() {
-            return description.isBlank() ? "write " + relativePath : description;
+            return description.describe();
         }
     }
 
@@ -304,7 +306,7 @@ public record InstallPlan(
 
         @Override
         public String describe() {
-            return "verify " + required.size() + " required file(s)";
+            return Note.of("step.verifyCount", required.size()).describe();
         }
     }
 }

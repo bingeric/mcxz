@@ -96,8 +96,8 @@ public final class ProcessRunner {
         command.add(mainClass);
         command.addAll(arguments);
 
-        logger.debug("运行 " + label + "：" + command.get(0) + " " + mainClass
-                + "（" + arguments.size() + " 个参数）");
+        logger.debug("Running " + label + ": " + command.get(0) + " " + mainClass
+                + " (" + arguments.size() + " arguments)");
 
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.directory(workingDirectory.toAbsolutePath().toFile());
@@ -109,7 +109,7 @@ public final class ProcessRunner {
         try {
             process = builder.start();
         } catch (IOException e) {
-            logger.error("无法启动 " + label + "：" + e.getClass().getSimpleName());
+            logger.error("Cannot start " + label + ": " + e.getClass().getSimpleName());
             return null;
         }
 
@@ -136,11 +136,11 @@ public final class ProcessRunner {
 
         int exit = timedOut ? -1 : process.exitValue();
         if (timedOut) {
-            logger.error(label + " 超过 " + timeoutSeconds + " 秒未结束，已终止");
+            logger.error(label + " did not finish within " + timeoutSeconds + " s; terminated");
         } else if (exit != 0) {
-            logger.error(label + " 退出码 " + exit);
+            logger.error(label + " exited with code " + exit);
         } else {
-            logger.debug(label + " 结束，退出码 0");
+            logger.debug(label + " finished with exit code 0");
         }
         return new Result(exit, captured, timedOut, false);
     }
@@ -163,7 +163,7 @@ public final class ProcessRunner {
         } catch (IOException e) {
             // The process died or the pipe closed; the exit code carries the
             // real outcome, so a lost tail is not itself an error.
-            logger.debug("读取 " + label + " 输出时中断：" + e.getClass().getSimpleName());
+            logger.debug("Interrupted while reading the output of " + label + ": " + e.getClass().getSimpleName());
         }
     }
 
@@ -177,9 +177,9 @@ public final class ProcessRunner {
         Objects.requireNonNull(result, "result");
         StringBuilder detail = new StringBuilder();
         if (result.timedOut()) {
-            detail.append("等待超时。");
+            detail.append("Timed out waiting. ");
         } else {
-            detail.append("退出码 ").append(result.exitCode()).append("。");
+            detail.append("Exit code ").append(result.exitCode()).append(". ");
         }
         List<String> lines = result.output();
         int from = Math.max(0, lines.size() - 12);
@@ -188,7 +188,9 @@ public final class ProcessRunner {
         }
         return new AppError(
                 ErrorType.LOADER_INSTALL_FAILED,
-                label + " 执行失败",
-                detail.toString());
+                result.timedOut() ? "err.runtime.processTimedOut" : "err.runtime.processFailed",
+                List.<Object>of(label),
+                detail.toString(),
+                null);
     }
 }

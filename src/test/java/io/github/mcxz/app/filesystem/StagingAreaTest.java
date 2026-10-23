@@ -280,13 +280,13 @@ class StagingAreaTest {
     void ioErrorIsALocalIoError() {
         IOException cause = new IOException("disk full");
 
-        AppError error = StagingArea.ioError("写入 libraries/a.jar", cause);
+        AppError error = StagingArea.ioError("err.io.write", "libraries/a.jar", cause);
 
         assertAll(
                 () -> assertEquals(ErrorType.LOCAL_IO_ERROR, error.type(),
                         "a failed write is a local IO error, not a network one"),
-                () -> assertTrue(error.message().contains("写入 libraries/a.jar"),
-                        "the message must name the failed operation: " + error.message()),
+                () -> assertTrue(error.describe().contains("libraries/a.jar"),
+                        "the message must name the failed operation: " + error.describe()),
                 () -> assertTrue(error.detail().contains("IOException"),
                         "the detail must carry the exception type: " + error.detail()),
                 () -> assertTrue(error.detail().contains("disk full"),

@@ -35,30 +35,36 @@ public record InstallProgress(
     /** What the installer is doing right now. */
     public enum Phase {
         /** Nothing has started yet. */
-        IDLE("准备中"),
+        IDLE("phase.idle"),
         /** Fetching version metadata and building the plan. */
-        PLANNING("解析版本信息"),
+        PLANNING("phase.planning"),
         /** Downloading files. */
-        DOWNLOADING("下载文件"),
+        DOWNLOADING("phase.downloading"),
         /** Running loader post-processing steps. */
-        POST_PROCESSING("安装加载器"),
+        POST_PROCESSING("phase.postProcessing"),
         /** Checking the result before declaring success. */
-        VERIFYING("校验安装结果"),
+        VERIFYING("phase.verifying"),
         /** Everything finished successfully. */
-        DONE("安装完成"),
+        DONE("phase.done"),
         /** Stopped by the user. */
-        CANCELLED("已取消"),
+        CANCELLED("phase.cancelled"),
         /** Stopped by an error. */
-        FAILED("安装失败");
+        FAILED("phase.failed");
 
-        private final String label;
+        private final String labelKey;
 
-        Phase(String label) {
-            this.label = label;
+        Phase(String labelKey) {
+            this.labelKey = labelKey;
         }
 
+        /** Resource key of the phase name, resolved at display time. */
+        public String labelKey() {
+            return labelKey;
+        }
+
+        /** Phase name in the UI's current language. */
         public String label() {
-            return label;
+            return io.github.mcxz.app.i18n.Messages.get(labelKey);
         }
 
         public boolean isTerminal() {
@@ -96,23 +102,24 @@ public record InstallProgress(
         return Math.max(0.0, Math.min(1.0, (double) bytesDone / (double) bytesTotal));
     }
 
-    /** A short human-readable line such as {@code "下载文件 37%  1.2 GB / 3.4 GB"}. */
+    /** A short human-readable line such as {@code "Downloading files 37%  1.2 GB / 3.4 GB"}. */
     public String summaryLine() {
         if (phase.isTerminal() && phase != Phase.DONE) {
             return phase.label();
         }
-        StringBuilder text = new StringBuilder(phase.label());
         if (bytesTotal > 0) {
-            text.append(' ')
-                    .append(Math.round(fraction() * 100))
-                    .append("%  ")
-                    .append(formatBytes(bytesDone))
-                    .append(" / ")
-                    .append(formatBytes(bytesTotal));
-        } else if (filesTotal > 0) {
-            text.append(' ').append(filesDone).append(" / ").append(filesTotal).append(" 个文件");
+            return io.github.mcxz.app.i18n.Messages.get(
+                    "progress.summaryBytes",
+                    phase.label(),
+                    Math.round(fraction() * 100),
+                    formatBytes(bytesDone),
+                    formatBytes(bytesTotal));
         }
-        return text.toString();
+        if (filesTotal > 0) {
+            return io.github.mcxz.app.i18n.Messages.get(
+                    "progress.summaryFiles", phase.label(), filesDone, filesTotal);
+        }
+        return phase.label();
     }
 
     /** Formats a byte count with a binary-prefix unit, e.g. {@code "1.2 GB"}. */

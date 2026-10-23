@@ -10,6 +10,7 @@ import io.github.mcxz.app.domain.FileIntegrity;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.ManagedFile;
+import io.github.mcxz.app.domain.Note;
 import io.github.mcxz.app.loader.LoaderProvider;
 import io.github.mcxz.app.metadata.Rule;
 import io.github.mcxz.app.metadata.VersionJson;
@@ -143,7 +144,7 @@ class InstallPlannerTest {
                 List.of(new InstallPlan.WriteTextStep(
                         "versions/fabric-loader-0.16.10-1.20.1/fabric-loader-0.16.10-1.20.1.json",
                         "{}",
-                        "写入 Fabric 启动配置")),
+                        Note.of("step.writeLoaderJson", "Fabric"))),
                 21);
 
         var planned = planner.plan(GAME_DIR, "1.20.1", json, VANILLA_JSON, null,
@@ -182,7 +183,7 @@ class InstallPlannerTest {
                 LoaderId.FABRIC, stubProvider("1.20.1"), "0.16.10",
                 LoaderProvider.LoaderAddition.empty());
 
-        assertTrue(planned.warnings().stream().anyMatch(w -> w.contains("覆盖")),
+        assertTrue(planned.warnings().stream().anyMatch(w -> "note.loader.sameVersionId".equals(w.messageKey())),
                 planned.warnings().toString());
     }
 

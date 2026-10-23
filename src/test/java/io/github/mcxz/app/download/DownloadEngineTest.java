@@ -583,10 +583,17 @@ class DownloadEngineTest {
 
         private final boolean mirrorsEnabled;
 
+        private final boolean mirrorFirst;
+
         private final List<DownloadSource> sources;
 
         StubResolver(boolean mirrorsEnabled, DownloadSource... sources) {
+            this(mirrorsEnabled, false, sources);
+        }
+
+        StubResolver(boolean mirrorsEnabled, boolean mirrorFirst, DownloadSource... sources) {
             this.mirrorsEnabled = mirrorsEnabled;
+            this.mirrorFirst = mirrorFirst;
             this.sources = List.of(sources);
         }
 
@@ -618,6 +625,11 @@ class DownloadEngineTest {
         @Override
         public boolean useMirrors() {
             return mirrorsEnabled;
+        }
+
+        @Override
+        public boolean preferMirrorFirst() {
+            return mirrorFirst;
         }
     }
 }

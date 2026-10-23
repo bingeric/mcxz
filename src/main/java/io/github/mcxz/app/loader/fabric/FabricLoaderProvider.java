@@ -88,10 +88,10 @@ public final class FabricLoaderProvider implements LoaderProvider {
         try {
             root = MetadataMapper.readTree(body, "Fabric loader list");
         } catch (MetadataMapper.MetadataException e) {
-            throw new IOException("Fabric 加载器版本列表不是合法 JSON", e);
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.versionsNotJson", "Fabric"), e);
         }
         if (!root.isArray()) {
-            throw new IOException("Fabric 加载器版本列表格式异常：期望数组");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.versionsNotArray", "Fabric"));
         }
         List<LoaderVersion> versions = new ArrayList<>();
         for (JsonNode entry : root) {
@@ -123,29 +123,28 @@ public final class FabricLoaderProvider implements LoaderProvider {
         try {
             root = MetadataMapper.readTree(body, "Fabric profile");
         } catch (MetadataMapper.MetadataException e) {
-            throw new IOException("Fabric 启动配置不是合法 JSON", e);
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.notJson", "Fabric"), e);
         }
         if (!root.isObject()) {
-            throw new IOException("Fabric 启动配置格式异常：期望对象");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.notObject", "Fabric"));
         }
         String inherits = MetadataMapper.optionalText(root, "inheritsFrom", "");
         if (inherits.isBlank()) {
             // Without inheritsFrom the profile cannot be layered on the vanilla
             // version; installing it anyway would produce a version that starts
             // but has no game code.
-            throw new IOException("Fabric 启动配置缺少 inheritsFrom，无法叠加到原版");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.noInheritsFrom", "Fabric"));
         }
         if (!inherits.equals(minecraftVersion)) {
-            throw new IOException("Fabric 启动配置针对的是 " + inherits
-                    + "，与请求的 " + minecraftVersion + " 不一致");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.mcMismatch", "Fabric", inherits, minecraftVersion));
         }
         String mainClass = MetadataMapper.optionalText(root, "mainClass", "");
         if (mainClass.isBlank()) {
-            throw new IOException("Fabric 启动配置缺少 mainClass");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.noMainClass", "Fabric"));
         }
 
         ProfileLibraries.Result libraries =
-                ProfileLibraries.read(root.get("libraries"), "Fabric 启动配置");
+                ProfileLibraries.read(root.get("libraries"), "the Fabric launch configuration");
         List<ManagedFile> files = new ArrayList<>(libraries.files());
 
         // The profile is written verbatim so that Fabric's own arguments survive
@@ -154,7 +153,7 @@ public final class FabricLoaderProvider implements LoaderProvider {
         List<InstallPlan.InstallStep> steps = List.of(new InstallPlan.WriteTextStep(
                 "versions/" + versionId + "/" + versionId + ".json",
                 profileText,
-                "写入 Fabric 启动配置"));
+                io.github.mcxz.app.domain.Note.of("step.writeLoaderJson", "Fabric")));
 
         return new LoaderAddition(files, steps, 0);
     }

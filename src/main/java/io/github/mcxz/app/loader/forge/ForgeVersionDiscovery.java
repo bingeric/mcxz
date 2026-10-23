@@ -76,7 +76,7 @@ public final class ForgeVersionDiscovery {
         this.mavenMeta = Objects.requireNonNull(mavenMeta, "mavenMeta");
         this.loader = Objects.requireNonNull(loader, "loader");
         if (loader != LoaderId.FORGE && loader != LoaderId.NEOFORGE) {
-            throw new IllegalArgumentException("ForgeVersionDiscovery 只支持 Forge 与 NeoForge：" + loader);
+            throw new IllegalArgumentException(io.github.mcxz.app.i18n.Messages.english("err.versionDiscovery.loaderNotSupported", "ForgeVersionDiscovery", loader));
         }
     }
 
@@ -185,7 +185,7 @@ public final class ForgeVersionDiscovery {
         } catch (IOException e) {
             throw e;
         } catch (Exception e) {
-            throw new IOException("Maven 版本索引不是合法的 XML：" + e.getMessage(), e);
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.versionDiscovery.mavenXml", String.valueOf(e.getMessage())), e);
         }
     }
 

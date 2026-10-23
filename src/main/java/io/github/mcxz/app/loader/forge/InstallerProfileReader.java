@@ -64,7 +64,7 @@ public final class InstallerProfileReader {
             for (String name : new String[] {VERSION_JSON_ENTRY, INSTALL_PROFILE_ENTRY}) {
                 JarEntry entry = jar.getJarEntry(name);
                 if (entry == null) {
-                    throw new IOException("安装器 jar 里没有 " + name + "：" + installerJar.getFileName());
+                    throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.jarMissingEntry", name, installerJar.getFileName()));
                 }
                 try (InputStream in = jar.getInputStream(entry)) {
                     entries.put(name, readUtf8(in, name));
@@ -83,10 +83,10 @@ public final class InstallerProfileReader {
     public static InstallerProfile read(byte[] installerJar) throws IOException {
         Objects.requireNonNull(installerJar, "installerJar");
         if (installerJar.length == 0) {
-            throw new IOException("安装器 jar 是空的");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.jarEmpty"));
         }
         if (installerJar.length > MAX_INSTALLER_BYTES) {
-            throw new IOException("安装器 jar 超过上限（" + installerJar.length + " 字节）");
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.jarTooLarge", installerJar.length));
         }
         Map<String, String> entries = new LinkedHashMap<>();
         try (JarInputStream jar = new JarInputStream(new ByteArrayInputStream(installerJar))) {
@@ -119,7 +119,7 @@ public final class InstallerProfileReader {
         try (JarFile jar = new JarFile(installerJar.toFile(), true)) {
             JarEntry entry = jar.getJarEntry(name);
             if (entry == null) {
-                throw new IOException("安装器 jar 里没有 " + name);
+                throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.jarMissingEntry", name, installerJar.getFileName()));
             }
             try (InputStream in = jar.getInputStream(entry)) {
                 return readUtf8(in, name);
@@ -147,7 +147,7 @@ public final class InstallerProfileReader {
                 }
             }
         }
-        throw new IOException("安装器 jar 里没有 " + name);
+        throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.jarMissingEntry", name, "installer jar"));
     }
 
     private static InstallerProfile build(Map<String, String> entries) throws IOException {
@@ -155,12 +155,12 @@ public final class InstallerProfileReader {
         String installProfile = entries.get(INSTALL_PROFILE_ENTRY);
         if (versionJson == null || installProfile == null) {
             String missing = versionJson == null ? VERSION_JSON_ENTRY : INSTALL_PROFILE_ENTRY;
-            throw new IOException("安装器 jar 里没有 " + missing);
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.jarMissingEntry", missing, "installer jar"));
         }
         try {
             return InstallerProfile.parse(installProfile, versionJson);
         } catch (MetadataMapper.MetadataException e) {
-            throw new IOException("安装器 jar 里的元数据无法解析：" + e.getMessage(), e);
+            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.metadataUnparsable", String.valueOf(e.getMessage())), e);
         }
     }
 
@@ -184,7 +184,7 @@ public final class InstallerProfileReader {
         while ((read = in.read(buffer)) >= 0) {
             total += read;
             if (total > maxBytes) {
-                throw new IOException(what + " 超过上限（" + maxBytes + " 字节）");
+                throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.entryTooLarge", what, maxBytes));
             }
             out.write(buffer, 0, read);
         }
@@ -234,16 +234,16 @@ public final class InstallerProfileReader {
         Duration requestTimeout = connectTimeout.multipliedBy(4);
         return (source, relativePath) -> {
             if (source == null) {
-                throw new IOException("没有可用的 Maven 下载源");
+                throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.noMavenSource"));
             }
             java.util.List<URI> endpoints = source.endpoints(relativePath);
             if (endpoints.isEmpty()) {
-                throw new IOException("没有可用的 Maven 下载源：" + relativePath);
+                throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.noMavenSource"));
             }
             IOException last = null;
             for (URI endpoint : endpoints) {
                 if (endpoint == null || !"https".equalsIgnoreCase(endpoint.getScheme())) {
-                    last = new IOException("拒绝使用非加密来源：" + endpoint);
+                    last = new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.mavenSourceNotSecure", endpoint));
                     continue;
                 }
                 try {
@@ -258,25 +258,28 @@ public final class InstallerProfileReader {
                     if (status == 200) {
                         byte[] body = response.body();
                         if (body == null || body.length == 0) {
-                            last = new IOException("下载内容为空：" + endpoint.getHost());
+                            last = new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.downloadEmpty", endpoint.getHost()));
                             continue;
                         }
                         if (body.length > MAX_INSTALLER_BYTES) {
-                            last = new IOException("下载内容超过上限：" + endpoint.getHost());
+                            last = new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.downloadTooLarge", endpoint.getHost()));
                             continue;
                         }
                         return body;
                     }
-                    last = new IOException("HTTP " + status + "：" + endpoint.getHost());
+                    last = new IOException("HTTP " + status + ": " + endpoint.getHost());
                 } catch (IOException e) {
                     last = e;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    throw new IOException("下载被中断：" + relativePath, e);
+                    throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.downloadInterrupted", relativePath), e);
                 }
             }
             throw new IOException(
-                    "无法下载 " + relativePath + "：" + (last == null ? "所有来源都失败了" : last.getMessage()),
+                    io.github.mcxz.app.i18n.Messages.english("err.installer.downloadFailed", relativePath) + ": "
+                            + (last == null
+                                    ? io.github.mcxz.app.i18n.Messages.english("err.installer.allSourcesFailed")
+                                    : last.getMessage()),
                     last);
         };
     }

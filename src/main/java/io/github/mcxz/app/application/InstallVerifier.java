@@ -53,16 +53,16 @@ final class InstallVerifier {
         String versionJson = VanillaFileCollectorPaths.versionJsonPath(versionId);
         Path jsonPath = gameDirectory.resolve(versionJson);
         if (!Files.isRegularFile(jsonPath)) {
-            problems.add("缺少版本配置 " + versionJson);
+            problems.add("missing the version manifest " + versionJson);
         } else {
             String declaredId = readVersionId(jsonPath);
             if (declaredId == null) {
-                problems.add(versionJson + " 不是有效的 JSON");
+                problems.add(versionJson + " is not valid JSON");
             } else if (!declaredId.equals(versionId)) {
                 // This is the failure that makes an otherwise complete install
                 // invisible to a launcher, so it is worth its own message.
-                problems.add(versionJson + " 里的 id 是 " + declaredId
-                        + "，与目录名 " + versionId + " 不一致");
+                problems.add(versionJson + " declares id " + declaredId
+                        + ", which does not match the directory name " + versionId);
             }
         }
 
@@ -71,14 +71,14 @@ final class InstallVerifier {
                 for (InstallPlan.ProcessedOutput output : processor.outputs()) {
                     Path path = gameDirectory.resolve(output.relativePath());
                     if (!Files.isRegularFile(path)) {
-                        problems.add(processor.processorName() + " 没有产生 "
+                        problems.add(processor.processorName() + " did not produce "
                                 + output.relativePath());
                         continue;
                     }
                     if (output.hasHash()) {
                         String actual = sha1OrNull(path);
                         if (actual != null && !actual.equalsIgnoreCase(output.sha1())) {
-                            problems.add(output.relativePath() + " 内容校验失败");
+                            problems.add(output.relativePath() + " failed content verification");
                         }
                     }
                 }
@@ -92,11 +92,11 @@ final class InstallVerifier {
                 try {
                     long size = Files.size(path);
                     if (size != integrity.size()) {
-                        problems.add(file.relativePath() + " 大小不符（期望 "
-                                + integrity.size() + "，实际 " + size + "）");
+                        problems.add(file.relativePath() + " has the wrong size (expected "
+                                + integrity.size() + ", actual " + size + ")");
                     }
                 } catch (IOException e) {
-                    problems.add(file.relativePath() + " 无法读取");
+                    problems.add(file.relativePath() + " cannot be read");
                 }
             }
         }
@@ -105,12 +105,14 @@ final class InstallVerifier {
             return null;
         }
         int shown = Math.min(problems.size(), 6);
-        String detail = String.join("；", problems.subList(0, shown));
+        String detail = String.join("; ", problems.subList(0, shown));
         if (problems.size() > shown) {
-            detail += "；另有 " + (problems.size() - shown) + " 个问题";
+            detail += "; " + (problems.size() - shown) + " more problem(s)";
         }
-        return new AppError(ErrorType.VERIFICATION_FAILED,
-                "安装结果校验未通过（" + problems.size() + " 项）", detail);
+        return AppError.translated(ErrorType.VERIFICATION_FAILED,
+                "err.install.verifyFailed",
+                problems.size(),
+                detail);
     }
 
     /** Reads the top-level {@code id} of a version JSON, or {@code null}. */
