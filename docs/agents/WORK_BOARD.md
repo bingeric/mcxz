@@ -9,7 +9,7 @@
 
 ## 当前里程碑
 
-**M12 文档同步与全量真机回归** → 进行中
+**M7–M12 全部完成**（最近提交 `10bfec2`）
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
@@ -25,7 +25,7 @@
 | M9 | 下载源三档（`SourceMode`：自动 / 优先官方 / 优先镜像） | Done |
 | M10 | 版本选项卡 + 远古版资源物化 | Done |
 | M11 | Fabric / Quilt 可选伴生 API + 元数据源排序修复 | Done |
-| M12 | 文档同步与全量真机回归 | In Progress |
+| M12 | 文档同步与全量真机回归 | Done |
 
 ## 任务表
 
@@ -51,7 +51,7 @@
 | T-018 | 下载源三档 | lead | Done | `domain/SourceMode.java`、`source/**`、`AppContext`、UI 下拉 | T-017 | 三档可热切换并持久化；元数据排序按模式 ✅ 5+7 测试 |
 | T-019 | 版本选项卡 + 远古版资源物化 | lead | Done | `metadata/AprilFools.java`、`domain/VersionCategory.java`、`filesystem/LegacyAssets.java`、`InstallPlan.MaterializeAssetsStep` | T-018 | 五选项卡计数自洽；1.6.4 真机安装落 1120 个虚拟资源 ✅ |
 | T-020 | Fabric / Quilt 可选伴生 API | lead | Done | `loader/CompanionApi.java`、`loader/LoaderOptions.java`、`metadata/MavenMetadata.java`、各 provider | T-019 | 两个 API 真实落盘且 SHA-1 与厂商一致；UI 按可用性显示复选框 ✅ |
-| T-021 | 文档同步与本轮回归 | lead | In Progress | `docs/**`、`README.md` | T-015..T-020 | 六次真实安装 + 412 测试 + 双语截图全部记录进文档 |
+| T-021 | 文档同步与本轮回归 | lead | Done | `docs/**`、`README.md` | T-015..T-020 | 六次真实安装 + 412 测试 + 双语截图全部记录进文档 |
 
 ## 契约变更请求
 
