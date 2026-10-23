@@ -123,6 +123,13 @@ public final class InstallPlanner {
                 vanillaRawJson,
                 Note.of("step.writeVanillaJson", vanillaJson.id())));
 
+        // Pre-1.7 versions read assets from a flat directory instead of the
+        // content-addressed store. The official launcher builds those copies, so
+        // without them an old version installs "successfully" and then starts
+        // with no sound, no language files and no textures for anything the
+        // index maps outside the jar.
+        addAssetMaterialisation(steps, vanillaJson, assetIndex);
+
         int requiredJava = vanilla.requiredJavaMajor();
 
         if (loader.isModLoader()) {
@@ -154,6 +161,39 @@ public final class InstallPlanner {
                 steps,
                 requiredJava);
         return new Planned(plan, warnings);
+    }
+
+    /**
+     * Appends the legacy asset copy step when the index asks for one.
+     *
+     * <p>The decision lives here rather than in {@code VanillaFileCollector}
+     * because it is a plan step, not a download: the collector's contract is
+     * "which files must be fetched", and these files are already fetched. Keeping
+     * them apart also means a modern version pays nothing for this code path.
+     *
+     * @param steps the step list to extend
+     * @param vanillaJson the vanilla version JSON, used for the index id fallback
+     * @param assetIndex the parsed index, may be {@code null}
+     */
+    private static void addAssetMaterialisation(
+            List<InstallPlan.InstallStep> steps,
+            VersionJson vanillaJson,
+            AssetIndexFile assetIndex) {
+        if (assetIndex == null || !assetIndex.needsMaterialisation()) {
+            return;
+        }
+        List<InstallPlan.AssetLink> links = assetIndex.assetLinks();
+        if (links.isEmpty()) {
+            // An empty index has nothing to copy. Building the step would fail
+            // validation, and silently dropping the flag is right: there is no
+            // asset to place.
+            return;
+        }
+        steps.add(new InstallPlan.MaterializeAssetsStep(
+                assetIndex.id(),
+                assetIndex.virtual(),
+                assetIndex.mapToResources(),
+                links));
     }
 
     /**

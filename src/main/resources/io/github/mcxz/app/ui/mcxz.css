@@ -91,3 +91,32 @@
     -fx-border-color: #dbe2ea;
     -fx-border-radius: 6;
 }
+
+/* Version group tabs. Flat toggle buttons rather than a TabPane: a TabPane
+   brings its own content region, borders and focus ring, all of which fight a
+   one-line filter bar. This is a row of labels that happen to be stateful. */
+.category-bar {
+    -fx-padding: 0 0 2 0;
+}
+
+.category-tab {
+    -fx-background-color: transparent;
+    -fx-background-radius: 5;
+    -fx-border-color: transparent;
+    -fx-border-radius: 5;
+    -fx-padding: 4 10 4 10;
+    -fx-text-fill: #475467;
+}
+
+.category-tab:hover {
+    -fx-background-color: #eaeef4;
+}
+
+.category-tab:selected {
+    -fx-background-color: #2f6fdd;
+    -fx-text-fill: white;
+}
+
+.category-tab:selected:hover {
+    -fx-background-color: #2a63c6;
+}

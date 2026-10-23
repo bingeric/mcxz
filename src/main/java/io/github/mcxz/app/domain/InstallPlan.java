@@ -94,7 +94,7 @@ public record InstallPlan(
 
     /** A step that runs after all files are downloadable. */
     public sealed interface InstallStep
-            permits VerifyStep, WriteTextStep, ProcessorStep {
+            permits VerifyStep, WriteTextStep, ProcessorStep, MaterializeAssetsStep {
         String describe();
     }
 
@@ -307,6 +307,101 @@ public record InstallPlan(
         @Override
         public String describe() {
             return Note.of("step.verifyCount", required.size()).describe();
+        }
+    }
+
+    /**
+     * Copies downloaded asset objects to the legacy path the game reads.
+     *
+     * <p>Pre-1.7 versions do not look in {@code assets/objects} by hash; they
+     * read a flat directory named by the asset index. Two mechanisms exist and
+     * the index says which one applies:
+     *
+     * <ul>
+     *   <li>{@code map_to_resources} — the files are read from
+     *       {@code resources/} under the game directory;</li>
+     *   <li>{@code virtual} — the files are read from
+     *       {@code assets/virtual/<index>/}, which is what the official launcher
+     *       produces and what HMCL and PCL expect.</li>
+     * </ul>
+     *
+     * <p>Both are copies, not downloads: the content is already on disk under
+     * {@code assets/objects/}, so this step only creates hard links (falling
+     * back to copies when the filesystem refuses them) and therefore costs
+     * almost no disk space — duplicating the whole asset tree would otherwise
+     * add hundreds of megabytes for a version that is played once.
+     *
+     * <p>The step is planned only when the asset index asks for it, so it never
+     * appears for a modern version.
+     *
+     * @param assetIndexId the asset index id, also the directory name used by
+     *     {@code virtual}
+     * @param virtual whether {@code assets/virtual/<id>} must be built
+     * @param mapToResources whether {@code resources/} must be built
+     * @param objects the logical name to content hash mapping, in index order
+     */
+    public record MaterializeAssetsStep(
+            String assetIndexId,
+            boolean virtual,
+            boolean mapToResources,
+            List<AssetLink> objects) implements InstallStep {
+
+        public MaterializeAssetsStep {
+            Objects.requireNonNull(assetIndexId, "assetIndexId");
+            if (assetIndexId.isBlank()) {
+                throw new IllegalArgumentException("assetIndexId must not be blank");
+            }
+            if (!virtual && !mapToResources) {
+                // A step that would copy nothing is a plan bug, not a no-op: it
+                // means the caller lost the flag the asset index carried.
+                throw new IllegalArgumentException(
+                        "a materialisation step needs virtual or map_to_resources");
+            }
+            objects = List.copyOf(objects);
+            if (objects.isEmpty()) {
+                throw new IllegalArgumentException("objects must not be empty");
+            }
+        }
+
+        @Override
+        public String describe() {
+            return Note.of("step.materializeAssets", assetIndexId, objects.size()).describe();
+        }
+    }
+
+    /**
+     * One asset object that a {@link MaterializeAssetsStep} links into place.
+     *
+     * @param name the logical asset name from the index, e.g.
+     *     {@code minecraft/sound/step/grass1.ogg}
+     * @param hash the content hash, which is also the file name under
+     *     {@code assets/objects/<first two chars>/}
+     */
+    public record AssetLink(String name, String hash) {
+        public AssetLink {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(hash, "hash");
+            if (name.isBlank() || hash.isBlank()) {
+                throw new IllegalArgumentException("name and hash must not be blank");
+            }
+            if (!hash.matches("[0-9a-f]{40}")) {
+                throw new IllegalArgumentException("hash must be 40 hex chars, was: " + hash);
+            }
+            if (name.contains("\\") || name.startsWith("/")) {
+                throw new IllegalArgumentException(
+                        "asset name must be relative and '/' separated: " + name);
+            }
+            for (String segment : name.split("/")) {
+                if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+                    throw new IllegalArgumentException(
+                            "asset name escapes its directory: " + name);
+                }
+            }
+        }
+
+        /** Returns the path of the downloaded object relative to the game directory. */
+        public String objectPath() {
+            return "assets/objects/" + hash.substring(0, 2) + "/" + hash;
         }
     }
 }

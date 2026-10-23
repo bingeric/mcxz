@@ -284,11 +284,42 @@ public final class Installer {
             return runProcessor(processor, gameDirectory, staging);
         }
 
+        if (step instanceof InstallPlan.MaterializeAssetsStep materialize) {
+            return runMaterializeAssets(materialize, gameDirectory);
+        }
+
         // A new step type was added without teaching the executor about it. Fail
         // loudly rather than silently skipping part of an install.
         return new AppError(ErrorType.INTERNAL_ERROR,
                 "err.install.unknownStep",
                 step.getClass().getName() + " / " + step.describe());
+    }
+
+    /**
+     * Runs the legacy asset copy step.
+     *
+     * <p>The copying itself lives in {@link io.github.mcxz.app.filesystem.LegacyAssets}
+     * so it can be tested without a download layer.
+     *
+     * @param materialize the step
+     * @param gameDirectory the target directory
+     * @return an error if any object could not be placed, otherwise {@code null}
+     */
+    private AppError runMaterializeAssets(
+            InstallPlan.MaterializeAssetsStep materialize,
+            GameDirectory gameDirectory) {
+
+        io.github.mcxz.app.filesystem.LegacyAssets.Summary summary =
+                new io.github.mcxz.app.filesystem.LegacyAssets(logger)
+                        .materialize(materialize, gameDirectory.root());
+        if (summary.ok()) {
+            return null;
+        }
+        List<String> failures = summary.failures();
+        return new AppError(ErrorType.LOCAL_IO_ERROR,
+                "err.install.materializeAssets",
+                String.join(", ", failures.subList(0, Math.min(failures.size(), 6)))
+                        + (failures.size() > 6 ? ", ..." : ""));
     }
 
     private AppError runProcessor(

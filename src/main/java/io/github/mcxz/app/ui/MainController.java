@@ -10,6 +10,7 @@ import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.MinecraftVersion;
 import io.github.mcxz.app.domain.Note;
+import io.github.mcxz.app.domain.VersionCategory;
 import io.github.mcxz.app.domain.VersionType;
 import io.github.mcxz.app.i18n.Messages;
 import io.github.mcxz.app.loader.LoaderVersion;
@@ -39,6 +40,9 @@ import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Toggle;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.ColumnConstraints;
@@ -93,8 +97,20 @@ public final class MainController {
     private final TextField directoryField = new TextField();
     private final ComboBox<io.github.mcxz.app.domain.SourceMode> sourceModeBox = new ComboBox<>();
     private final Label sourceModeLabel = new Label();
-    private final CheckBox snapshotBox = new CheckBox();
     private final TextField filterField = new TextField();
+    private final ToggleGroup categoryGroup = new ToggleGroup();
+    /**
+     * Holds the version-group tabs.
+     *
+     * <p>A {@link javafx.scene.layout.FlowPane} rather than an {@code HBox}:
+     * five tabs with counts ("April Fools (9)") need roughly 460px, and the
+     * column is only 386px wide, so an {@code HBox} would silently clip the last
+     * labels to "愚人节版 (..." and "全部 (9..." — unreadable and, worse, the
+     * number a user wants (how many versions are in the group) would be missing.
+     */
+    private final javafx.scene.layout.FlowPane categoryBar = new javafx.scene.layout.FlowPane(6, 4);
+    /** The tab buttons in {@link VersionCategory} order, filled by the panel builder. */
+    private java.util.List<ToggleButton> categoryTabs = java.util.List.of();
     private final javafx.scene.control.ListView<MinecraftVersion> versionList =
             new javafx.scene.control.ListView<>();
     private final ComboBox<LoaderId> loaderBox = new ComboBox<>();
@@ -251,6 +267,7 @@ public final class MainController {
         versionHeading.getStyleClass().add("section-title");
 
         filterField.textProperty().addListener((obs, old, value) -> applyFilter());
+        filterField.setPrefWidth(150);
 
         versionList.setPrefHeight(320);
         versionList.setCellFactory(view -> new ListCell<>() {
@@ -276,19 +293,65 @@ public final class MainController {
 
         refreshButton.setOnAction(event -> loadVersions());
 
-        // Releases only by default. Snapshots outnumber releases roughly three to
-        // one, so starting with them visible buries every stable version under a
-        // wall of 26.4-snapshot-N entries and makes the obvious first pick wrong.
-        snapshotBox.setSelected(false);
-        snapshotBox.selectedProperty().addListener((obs, old, value) -> applyFilter());
+        // One tab per group. Releases stay first and selected by default:
+        // snapshots outnumber releases roughly seven to one, so a list that
+        // starts unfiltered buries every stable version under a wall of
+        // 26.4-snapshot-N entries and makes the obvious first pick wrong.
+        categoryBar.setAlignment(Pos.CENTER_LEFT);
+        categoryBar.getStyleClass().add("category-bar");
+        for (VersionCategory category : VersionCategory.values()) {
+            ToggleButton tab = new ToggleButton();
+            tab.setUserData(category);
+            tab.getStyleClass().add("category-tab");
+            tab.setToggleGroup(categoryGroup);
+            tab.selectedProperty().addListener((obs, wasSelected, isSelected) -> {
+                if (isSelected) {
+                    applyFilter();
+                }
+            });
+            categoryBar.getChildren().add(tab);
+        }
+        categoryTabs = new java.util.ArrayList<>(categoryBar.getChildren().stream()
+                .map(node -> (ToggleButton) node)
+                .toList());
+        selectCategory(VersionCategory.RELEASE);
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox controls = new HBox(8, filterField, snapshotBox, refreshButton);
+        HBox controls = new HBox(8, filterField, spacer, refreshButton);
         controls.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(filterField, Priority.ALWAYS);
 
-        return new VBox(8, versionHeading, controls, versionList);
+        return new VBox(8, versionHeading, categoryBar, controls, versionList);
+    }
+
+    /**
+     * Selects a version group without double-filtering.
+     *
+     * <p>Setting {@code setSelected} fires the tab's listener, which calls
+     * {@link #applyFilter()}; restoring the saved group at startup must not
+     * announce a user change, so the restore path guards it.
+     *
+     * @param category the group to show
+     */
+    private void selectCategory(VersionCategory category) {
+        for (ToggleButton tab : categoryTabs) {
+            tab.setSelected(tab.getUserData() == category);
+        }
+    }
+
+    /**
+     * Returns the currently selected version group.
+     *
+     * @return the selected group, or {@link VersionCategory#ALL} if the toggle
+     *     group somehow has no selection
+     */
+    private VersionCategory selectedCategory() {
+        Toggle toggle = categoryGroup.getSelectedToggle();
+        if (toggle == null || !(toggle.getUserData() instanceof VersionCategory category)) {
+            return VersionCategory.ALL;
+        }
+        return category;
     }
 
     private VBox buildLoaderPanel() {
@@ -528,7 +591,7 @@ public final class MainController {
         versionHeading.setText(Messages.get("app.section.version"));
         loaderHeading.setText(Messages.get("app.section.loader"));
         filterField.setPromptText(Messages.get("app.label.search"));
-        snapshotBox.setText(Messages.get("app.label.showSnapshots"));
+        updateCategoryCounts();
         refreshButton.setText(Messages.get("app.button.refresh"));
         loaderLabel.setText(Messages.get("app.label.loader"));
         loaderVersionLabel.setText(Messages.get("app.label.loaderVersion"));
@@ -623,9 +686,11 @@ public final class MainController {
         }
         refreshButton.setDisable(true);
         setStatusKey("status.fetchingVersions");
-        boolean includeSnapshots = snapshotBox.isSelected();
+        // The tabs filter locally, so the manifest is always fetched in full.
+        // Fetching only releases and then asking an in-memory list for snapshots
+        // would show empty tabs that look like a data problem.
         boolean mirror = prefersMirrorMetadata();
-        background(() -> service.listMinecraftVersions(includeSnapshots, mirror), versions -> {
+        background(() -> service.listMinecraftVersions(true, mirror), versions -> {
             allVersions = versions;
             applyFilter();
             refreshButton.setDisable(false);
@@ -647,13 +712,21 @@ public final class MainController {
         });
     }
 
+    /**
+     * Rebuilds the visible version list from the search box and the active tab.
+     *
+     * <p>The search box and the tab are ANDed: typing {@code 1.20} inside the
+     * snapshot tab lists snapshots whose id contains that text. Doing the
+     * opposite (search across every group, ignore the tab) would make the tab
+     * look broken.
+     */
     private void applyFilter() {
         String needle = filterField.getText() == null
                 ? "" : filterField.getText().trim().toLowerCase(Locale.ROOT);
-        boolean includeOld = snapshotBox.isSelected();
+        VersionCategory category = selectedCategory();
         List<MinecraftVersion> filtered = new ArrayList<>();
         for (MinecraftVersion version : allVersions) {
-            if (!includeOld && version.type() != VersionType.RELEASE) {
+            if (!category.accepts(version, isAprilFools(version))) {
                 continue;
             }
             if (!needle.isEmpty()
@@ -667,6 +740,36 @@ public final class MainController {
         if (selected != null && filtered.contains(selected)) {
             versionList.getSelectionModel().select(selected);
         }
+        updateCategoryCounts();
+    }
+
+    /**
+     * Writes each tab's caption with the number of versions it would show.
+     *
+     * <p>The counts ignore the search box on purpose: a tab reading "Snapshots
+     * (0)" because of a stray search term looks like the data disappeared.
+     */
+    private void updateCategoryCounts() {
+        if (categoryTabs.isEmpty()) {
+            return;
+        }
+        int[] counts = new int[VersionCategory.values().length];
+        for (MinecraftVersion version : allVersions) {
+            // classify() already puts April Fools' releases in their own group,
+            // so the snapshots tab correctly excludes them.
+            counts[VersionCategory.classify(version, isAprilFools(version)).ordinal()]++;
+            counts[VersionCategory.ALL.ordinal()]++;
+        }
+        for (ToggleButton tab : categoryTabs) {
+            VersionCategory category = (VersionCategory) tab.getUserData();
+            String label = category.displayName();
+            int count = Math.max(0, counts[category.ordinal()]);
+            tab.setText(label + " (" + count + ")");
+        }
+    }
+
+    private static boolean isAprilFools(MinecraftVersion version) {
+        return io.github.mcxz.app.metadata.AprilFools.isAprilFools(version.id());
     }
 
     private void onVersionSelected(MinecraftVersion version) {
@@ -946,7 +1049,11 @@ public final class MainController {
         filterField.setDisable(busy);
         directoryField.setDisable(busy);
         sourceModeBox.setDisable(busy);
-        snapshotBox.setDisable(busy);
+        categoryGroup.getToggles().forEach(toggle -> {
+            if (toggle instanceof ToggleButton tab) {
+                tab.setDisable(busy);
+            }
+        });
         browseButton.setDisable(busy);
         languageBox.setDisable(busy);
     }

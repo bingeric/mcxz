@@ -66,6 +66,36 @@ public record AssetIndexFile(
         return objects.isEmpty();
     }
 
+    /**
+     * Returns whether a legacy game needs the objects copied out of
+     * {@code assets/objects}.
+     *
+     * @return {@code true} when {@code virtual} or {@code map_to_resources} is set
+     */
+    public boolean needsMaterialisation() {
+        return virtual || mapToResources;
+    }
+
+    /**
+     * Builds the name-to-hash links a legacy install needs.
+     *
+     * <p>Only meaningful when {@link #needsMaterialisation()} is true: modern
+     * versions address objects by hash directly and must not get a duplicated
+     * tree. The list follows the index order, which is sorted by name because
+     * the map is a {@link TreeMap} — that keeps the resulting plan stable and
+     * therefore testable.
+     *
+     * @return one link per object, in name order
+     */
+    public List<io.github.mcxz.app.domain.InstallPlan.AssetLink> assetLinks() {
+        List<io.github.mcxz.app.domain.InstallPlan.AssetLink> links = new ArrayList<>(objects.size());
+        for (Map.Entry<String, AssetObject> entry : objects.entrySet()) {
+            links.add(new io.github.mcxz.app.domain.InstallPlan.AssetLink(
+                    entry.getKey(), entry.getValue().hash()));
+        }
+        return links;
+    }
+
     public int size() {
         return objects.size();
     }
