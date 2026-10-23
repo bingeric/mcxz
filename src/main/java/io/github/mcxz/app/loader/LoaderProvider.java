@@ -67,6 +67,52 @@ public interface LoaderProvider {
     LoaderAddition prepare(String minecraftVersion, String loaderVersion) throws java.io.IOException;
 
     /**
+     * Produces the extra files and post-download steps for an install that carries
+     * user choices beyond "which loader version".
+     *
+     * <p>Defaulted to the plain two-argument form so that a loader without optional
+     * extras does not have to acknowledge the concept at all. Loaders that publish a
+     * companion API mod override it; for everyone else the options are inert.
+     *
+     * @param minecraftVersion the base game version
+     * @param loaderVersion the loader version chosen by the user
+     * @param options the user's optional choices; never {@code null}
+     * @return files to add and steps to run afterwards, in order
+     * @throws java.io.IOException on network or parse failure
+     */
+    default LoaderAddition prepare(
+            String minecraftVersion, String loaderVersion, LoaderOptions options)
+            throws java.io.IOException {
+        return prepare(minecraftVersion, loaderVersion);
+    }
+
+    /**
+     * Whether this loader publishes a companion API mod that can be installed
+     * alongside it.
+     *
+     * <p>Used by the UI to decide whether to offer the checkbox at all: showing a
+     * checked box for a loader with no such artifact would promise something the plan
+     * cannot deliver.
+     */
+    default boolean hasCompanionApi() {
+        return false;
+    }
+
+    /**
+     * Whether a companion API mod is published for that particular game version.
+     *
+     * <p>Companion artifacts are not published for every game version — Quilted
+     * Fabric API stops at 1.20.4 — so a loader supporting a version does not imply an
+     * API mod exists for it.
+     *
+     * @param minecraftVersion the base game version
+     * @return whether a companion artifact is published for that version
+     */
+    default boolean hasCompanionApiFor(String minecraftVersion) {
+        return false;
+    }
+
+    /**
      * The version id that will appear under {@code versions/}.
      *
      * <p>Loaders disagree on this convention, which is why it is part of the

@@ -83,6 +83,36 @@ public final class DefaultSourceResolver implements SourceResolver {
             0,
             false);
 
+    /**
+     * Official Fabric Maven, where the Fabric API mod is published.
+     *
+     * <p>Separate from {@link #FABRIC_OFFICIAL} because that one is the metadata
+     * service on {@code meta.fabricmc.net} while this is the artifact repository on
+     * {@code maven.fabricmc.net}: different hosts, different layouts.
+     */
+    public static final DownloadSource FABRIC_MAVEN = new DownloadSource(
+            "fabric-maven",
+            Messages.get("source.fabricMaven"),
+            URI.create("https://maven.fabricmc.net/"),
+            SourceResolver.kinds(ResourceKind.LOADER_METADATA, ResourceKind.LIBRARY),
+            0,
+            false);
+
+    /**
+     * Official Quilt Maven, where Quilted Fabric API is published.
+     *
+     * <p>No mirror serves this artifact: BMCLAPI answers 404 for the whole
+     * {@code org/quiltmc} tree and CreeperHost does the same, so the official host is
+     * the only route and is used directly.
+     */
+    public static final DownloadSource QUILT_MAVEN = new DownloadSource(
+            "quilt-maven",
+            Messages.get("source.quiltMaven"),
+            URI.create("https://maven.quiltmc.org/repository/release/"),
+            SourceResolver.kinds(ResourceKind.LOADER_METADATA, ResourceKind.LIBRARY),
+            0,
+            false);
+
     /** Official Forge Maven. Slow from some networks but authoritative. */
     public static final DownloadSource FORGE_OFFICIAL = new DownloadSource(
             "forge-official",
@@ -209,7 +239,8 @@ public final class DefaultSourceResolver implements SourceResolver {
                 FORGE_OFFICIAL, NEOFORGE_OFFICIAL, CREEPERHOST, BMCLAPI);
         register(ResourceKind.LOADER_INSTALLER, FORGE_OFFICIAL, NEOFORGE_OFFICIAL,
                 CREEPERHOST, BMCLAPI);
-        register(ResourceKind.LIBRARY, FORGE_OFFICIAL, NEOFORGE_OFFICIAL, CREEPERHOST, BMCLAPI);
+        register(ResourceKind.LIBRARY, FABRIC_MAVEN, QUILT_MAVEN, FORGE_OFFICIAL,
+                NEOFORGE_OFFICIAL, CREEPERHOST, BMCLAPI);
     }
 
     private void register(ResourceKind kind, DownloadSource... sources) {
@@ -268,7 +299,8 @@ public final class DefaultSourceResolver implements SourceResolver {
     @Override
     public List<DownloadSource> allSources() {
         return List.of(MOJANG, MOJANG_RESOURCES, FABRIC_OFFICIAL, QUILT_OFFICIAL,
-                FORGE_OFFICIAL, NEOFORGE_OFFICIAL, CREEPERHOST, BMCLAPI);
+                FABRIC_MAVEN, QUILT_MAVEN, FORGE_OFFICIAL, NEOFORGE_OFFICIAL,
+                CREEPERHOST, BMCLAPI);
     }
 
     @Override
@@ -303,6 +335,17 @@ public final class DefaultSourceResolver implements SourceResolver {
                     ? Optional.of(URI.create("https://meta.quiltmc.org/" + logical.path()))
                     : Optional.empty();
         }
+        if (source == FABRIC_MAVEN) {
+            return group.equals("fabric/maven")
+                    ? Optional.of(URI.create("https://maven.fabricmc.net/" + logical.path()))
+                    : Optional.empty();
+        }
+        if (source == QUILT_MAVEN) {
+            return group.equals("quilt/maven")
+                    ? Optional.of(URI.create(
+                            "https://maven.quiltmc.org/repository/release/" + logical.path()))
+                    : Optional.empty();
+        }
         if (source == FORGE_OFFICIAL) {
             return group.startsWith("forge/")
                     ? Optional.of(URI.create("https://maven.minecraftforge.net/" + logical.path()))
@@ -320,6 +363,7 @@ public final class DefaultSourceResolver implements SourceResolver {
             // resolves to an unrelated address and times out, while this proxy
             // serves the same paths.
             return group.equals("forge/maven") || group.equals("neoforge/maven")
+                    || group.equals("fabric/maven")
                     ? Optional.of(URI.create("https://maven.creeperhost.net/" + logical.path()))
                     : Optional.empty();
         }
@@ -438,6 +482,11 @@ public final class DefaultSourceResolver implements SourceResolver {
         CREEPERHOST_ROUTES.put("https://maven.minecraftforge.net/",
                 "https://maven.creeperhost.net/");
         CREEPERHOST_ROUTES.put("https://libraries.minecraft.net/",
+                "https://maven.creeperhost.net/");
+        // The Fabric API mod lives on maven.fabricmc.net, which measured 12s for a
+        // 2 MB jar from this network while this proxy answered the same artifact in
+        // 3.5s. Quilt is absent on purpose: the proxy 404s all of org/quiltmc.
+        CREEPERHOST_ROUTES.put("https://maven.fabricmc.net/",
                 "https://maven.creeperhost.net/");
     }
 

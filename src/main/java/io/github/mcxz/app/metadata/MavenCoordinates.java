@@ -30,6 +30,28 @@ public final class MavenCoordinates {
             String classifier,
             String extension) {
 
+        /**
+         * Normalises the optional parts so callers never have to null-check them.
+         *
+         * <p>{@link #parse} always fills them in, but code that builds a coordinate by
+         * hand naturally writes {@code null} for "no classifier" — and a null classifier
+         * used to reach {@link #mavenPath()} and throw a {@link NullPointerException}
+         * while building a download URL.
+         */
+        public Coordinate {
+            if (groupId == null || groupId.isBlank()) {
+                throw new IllegalArgumentException("empty Maven group id");
+            }
+            if (artifactId == null || artifactId.isBlank()) {
+                throw new IllegalArgumentException("empty Maven artifact id");
+            }
+            if (version == null || version.isBlank()) {
+                throw new IllegalArgumentException("empty Maven version");
+            }
+            classifier = classifier == null ? "" : classifier;
+            extension = extension == null || extension.isBlank() ? "jar" : extension;
+        }
+
         /** The path under a Maven root, also the path under {@code libraries/}. */
         public String mavenPath() {
             StringBuilder name = new StringBuilder(artifactId).append('-').append(version);

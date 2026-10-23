@@ -115,6 +115,14 @@ public final class MainController {
             new javafx.scene.control.ListView<>();
     private final ComboBox<LoaderId> loaderBox = new ComboBox<>();
     private final ComboBox<LoaderVersion> loaderVersionBox = new ComboBox<>();
+    /**
+     * Offers the loader's companion API mod (Fabric API / Quilted Fabric API).
+     *
+     * <p>Hidden by default and only shown once the chosen loader and game version are
+     * known to publish one: a checkbox that stays visible but does nothing would be a
+     * promise the installer cannot keep.
+     */
+    private final CheckBox companionApiBox = new CheckBox();
     private final ComboBox<String> languageBox = new ComboBox<>();
     private final Label planLabel = new Label();
     private final Label statusLabel = new Label();
@@ -437,7 +445,7 @@ public final class MainController {
         planLabel.setWrapText(true);
         planLabel.getStyleClass().add("plan-summary");
 
-        VBox box = new VBox(10, loaderHeading, form, planLabel);
+        VBox box = new VBox(10, loaderHeading, form, companionApiBox, planLabel);
         VBox.setVgrow(planLabel, Priority.ALWAYS);
         return box;
     }
@@ -597,6 +605,7 @@ public final class MainController {
         loaderVersionLabel.setText(Messages.get("app.label.loaderVersion"));
         sourceModeLabel.setText(Messages.get("app.label.source"));
         sourceModeBox.setButtonCell(sourceModeCell());
+        companionApiBox.setText(Messages.get(companionApiLabelKey()));
         logHeading.setText(Messages.get("app.label.log"));
         languageCaption.setText(Messages.get("app.label.language"));
         if (!installing.get()) {
@@ -778,6 +787,7 @@ public final class MainController {
         if (version == null) {
             loaderVersionBox.setItems(FXCollections.observableArrayList());
             loaderVersionBox.setDisable(true);
+            hideCompanionApi();
             return;
         }
         onLoaderSelected(loaderBox.getSelectionModel().getSelectedItem());
@@ -790,10 +800,12 @@ public final class MainController {
         if (loader == null || mc == null || !loader.isModLoader()) {
             loaderVersionBox.setItems(FXCollections.observableArrayList());
             loaderVersionBox.setDisable(true);
+            hideCompanionApi();
             return;
         }
         loaderVersionBox.setDisable(true);
         loaderVersionBox.setItems(FXCollections.observableArrayList());
+        hideCompanionApi();
         setStatusKey("status.fetchingLoaderVersions", loader.displayName());
         String versionId = mc.id();
         background(() -> service.listLoaderVersions(loader, versionId), versions -> {
@@ -801,6 +813,7 @@ public final class MainController {
             loaderVersionBox.setDisable(versions.isEmpty());
             if (!versions.isEmpty()) {
                 loaderVersionBox.getSelectionModel().selectFirst();
+                refreshCompanionApi(loader, versionId);
             }
             if (versions.isEmpty()) {
                 setStatusKey("status.loaderUnsupported", loader.displayName(), versionId);
@@ -812,6 +825,52 @@ public final class MainController {
             setStatusKey("status.loaderFetchFailed", loader.displayName());
             logThroughLogger("status.loaderMetadataUnavailable", error.describe());
         });
+    }
+
+    /**
+     * The checkbox caption names the artifact, so it differs per loader rather than
+     * saying "install the API for the loader".
+     */
+    private String companionApiLabelKey() {
+        LoaderId loader = loaderBox.getSelectionModel().getSelectedItem();
+        return loader == LoaderId.QUILT
+                ? "app.label.companionApi.quilt"
+                : "app.label.companionApi.fabric";
+    }
+
+    /**
+     * Hides the companion API checkbox and clears its state.
+     *
+     * <p>Hidden rather than disabled: a permanently greyed-out box invites the user to
+     * wonder what would enable it, while the answer is "nothing on this combination".
+     */
+    private void hideCompanionApi() {
+        companionApiBox.setVisible(false);
+        companionApiBox.setManaged(false);
+        companionApiBox.setSelected(false);
+    }
+
+    /**
+     * Shows the companion API checkbox when the chosen loader publishes one for that
+     * game version, and hides it otherwise.
+     *
+     * <p>The lookup goes to the network, so it runs off the FX thread like every other
+     * metadata read; a failure just leaves the box hidden instead of surfacing an error,
+     * because this is an optional extra rather than part of the install the user asked
+     * for.
+     */
+    private void refreshCompanionApi(LoaderId loader, String minecraftVersion) {
+        background(() -> service.hasCompanionApi(loader, minecraftVersion), available -> {
+            companionApiBox.setText(Messages.get(companionApiLabelKey()));
+            companionApiBox.setVisible(available);
+            companionApiBox.setManaged(available);
+            if (available) {
+                companionApiBox.setSelected(true);
+            } else {
+                companionApiBox.setSelected(false);
+            }
+            updatePlanSummary();
+        }, error -> hideCompanionApi());
     }
 
     private void updatePlanSummary() {
@@ -875,13 +934,18 @@ public final class MainController {
         boolean mirror = prefersMirrorMetadata();
         String mcId = mc.id();
         String finalLoaderVersion = loaderVersion;
+        // Only asked for when the box is actually on screen; a hidden box keeps its
+        // remembered state, and honouring that would install a mod the user cannot see
+        // in the summary.
+        boolean includeApi = companionApiBox.isVisible() && companionApiBox.isSelected();
+        var options = new io.github.mcxz.app.loader.LoaderOptions(includeApi);
         setBusy(true);
         setStatusKey("status.planning");
         progressBar.setProgress(0);
         logThroughLogger("status.installStarting", mcId, loader.displayName()
                 + (loaderVersion == null ? "" : " " + loaderVersion));
 
-        background(() -> service.plan(directory, mcId, loader, finalLoaderVersion, mirror),
+        background(() -> service.plan(directory, mcId, loader, finalLoaderVersion, mirror, options),
                 planned -> confirmAndInstall(planned), error -> {
                     setBusy(false);
                     setStatusKey("status.planFailed");
@@ -905,6 +969,11 @@ public final class MainController {
                     .append(plan.loader().displayName())
                     .append(' ').append(plan.loaderVersion()).append('\n');
         }
+        plan.files().stream()
+                .filter(file -> file.relativePath().startsWith("mods/"))
+                .findFirst()
+                .ifPresent(file -> message.append(Messages.get("dialog.confirm.companionApi"))
+                        .append(' ').append(file.fileName()).append('\n'));
         appendWarnings(message, planned.warnings());
         message.append('\n').append(Messages.get("dialog.confirm.question"));
 
@@ -1049,6 +1118,7 @@ public final class MainController {
         filterField.setDisable(busy);
         directoryField.setDisable(busy);
         sourceModeBox.setDisable(busy);
+        companionApiBox.setDisable(busy);
         categoryGroup.getToggles().forEach(toggle -> {
             if (toggle instanceof ToggleButton tab) {
                 tab.setDisable(busy);

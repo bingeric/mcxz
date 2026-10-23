@@ -110,18 +110,36 @@ public final class AppContext {
         LoaderRegistry loaders = new LoaderRegistry();
         loaders.register(new VanillaLoaderProvider());
         LoaderMetaSource fabricMeta = metaSource(resolver, "fabric/meta", "v2/versions/loader");
-        loaders.register(new FabricLoaderProvider(metadataFetcher, fabricMeta));
+        // Fabric API and Quilted Fabric API are plain Maven artifacts, so they get a
+        // Maven endpoint builder rather than a metadata one. Fabric API is mirrored by
+        // creeperhost; Quilted Fabric API is not mirrored at all, so its source list has
+        // exactly one entry and the fetcher has nothing to fall back to.
+        loaders.register(new FabricLoaderProvider(
+                metadataFetcher,
+                fabricMeta,
+                mavenSource(resolver, io.github.mcxz.app.domain.ResourceKind.LIBRARY, "fabric/maven")));
         LoaderMetaSource quiltMeta = metaSource(resolver, "quilt/meta", "v3/versions/loader");
-        loaders.register(new QuiltLoaderProvider(metadataFetcher, quiltMeta));
+        loaders.register(new QuiltLoaderProvider(
+                metadataFetcher,
+                quiltMeta,
+                mavenSource(resolver, io.github.mcxz.app.domain.ResourceKind.LIBRARY, "quilt/maven")));
 
         // Forge and NeoForge read both documents out of the installer jar, and both
         // resolve Maven artifacts through the same source layer, so they share one
         // binary fetcher and one Maven endpoint builder.
         BinaryFetcher binaries = BinaryFetcher.of(fetcher);
         loaders.register(new ForgeLoaderProvider(
-                metadataFetcher, mavenSource(resolver, "forge/maven"), binaries));
+                metadataFetcher,
+                mavenSource(
+                        resolver, io.github.mcxz.app.domain.ResourceKind.LOADER_INSTALLER, "forge/maven"),
+                binaries));
         loaders.register(new NeoForgeLoaderProvider(
-                metadataFetcher, mavenSource(resolver, "neoforge/maven"), binaries));
+                metadataFetcher,
+                mavenSource(
+                        resolver,
+                        io.github.mcxz.app.domain.ResourceKind.LOADER_INSTALLER,
+                        "neoforge/maven"),
+                binaries));
 
         InstallPlanner planner = new InstallPlanner();
         DownloadEngine engine = DownloadEngine.create(resolver, logger, 8, USER_AGENT);
@@ -165,15 +183,21 @@ public final class AppContext {
      * The sources registered for a kind, ordered the way the user asked for.
      *
      * <p>The catalogue is registered official-first, which is right for
-     * {@code AUTO} and for "official first", but a user who chose "mirror first"
-     * because the vendor hosts are blocked must not wait for every official host
-     * to time out before the mirror is reached.
+     * "official first", but the other two modes read metadata from the mirror
+     * first. This list is only used for metadata reads: the provider asks one
+     * candidate at a time and waits, so the ordering decides how long the user
+     * stares at "fetching versions". Measured on a blocked network,
+     * {@code meta.fabricmc.net} took 61.6s through {@code AUTO} because the
+     * official host was tried first, versus 4.9s once the mirror led. Actual
+     * payload downloads are ordered by {@link DownloadEngine}, which keeps the
+     * finer per-route preference in
+     * {@link SourceResolver#preferOfficialFirst}.
      */
-    private static List<io.github.mcxz.app.domain.DownloadSource> orderedSources(
+    static List<io.github.mcxz.app.domain.DownloadSource> orderedSources(
             SourceResolver resolver, io.github.mcxz.app.domain.ResourceKind kind) {
         List<io.github.mcxz.app.domain.DownloadSource> sources =
                 new ArrayList<>(resolver.sourcesFor(kind));
-        if (resolver instanceof DefaultSourceResolver standard && standard.preferMirrorFirst()) {
+        if (resolver.mode().prefersMirrorMetadata()) {
             List<io.github.mcxz.app.domain.DownloadSource> mirrors = new ArrayList<>();
             List<io.github.mcxz.app.domain.DownloadSource> official = new ArrayList<>();
             for (io.github.mcxz.app.domain.DownloadSource source : sources) {
@@ -220,16 +244,25 @@ public final class AppContext {
      *
      * <p>Each candidate is the full URL of the requested path, not a bare root, so
      * a provider can hand it straight to a fetcher and never has to concatenate.
-     * Only sources that registered for {@link ResourceKind#LOADER_INSTALLER} are
-     * consulted, which is exactly the set known to serve loader artifacts.
+     *
+     * <p>The kind has to be passed in rather than hard-coded. Forge and NeoForge
+     * publish installers, so they belong to {@link ResourceKind#LOADER_INSTALLER};
+     * the loader companion APIs (Fabric API, Quilted Fabric API) are ordinary
+     * artifacts published to ordinary Maven repositories, and those repositories
+     * only registered themselves for {@link ResourceKind#LIBRARY}. Using the
+     * installer catalogue for them silently produced an empty candidate list, and
+     * the caller then reported "no usable download source" for a file that was
+     * sitting there in the open on maven.quiltmc.org.
      */
-    private static LoaderMetaSource mavenSource(SourceResolver resolver, String group) {
+    private static LoaderMetaSource mavenSource(
+            SourceResolver resolver,
+            io.github.mcxz.app.domain.ResourceKind kind,
+            String group) {
         return relativePath -> {
             List<URI> endpoints = new ArrayList<>();
-            for (io.github.mcxz.app.domain.DownloadSource source
-                    : orderedSources(resolver, io.github.mcxz.app.domain.ResourceKind.LOADER_INSTALLER)) {
+            for (io.github.mcxz.app.domain.DownloadSource source : orderedSources(resolver, kind)) {
                 resolver.resolve(
-                                io.github.mcxz.app.domain.ResourceKind.LOADER_INSTALLER,
+                                kind,
                                 source,
                                 new SourceResolver.ResourceRequest(group, relativePath, ""))
                         .ifPresent(endpoints::add);

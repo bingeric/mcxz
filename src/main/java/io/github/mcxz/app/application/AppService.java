@@ -7,6 +7,7 @@ import io.github.mcxz.app.i18n.Messages;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.MinecraftVersion;
 import io.github.mcxz.app.domain.VersionType;
+import io.github.mcxz.app.loader.LoaderOptions;
 import io.github.mcxz.app.loader.LoaderProvider;
 import io.github.mcxz.app.loader.LoaderRegistry;
 import io.github.mcxz.app.loader.LoaderVersion;
@@ -124,10 +125,38 @@ public final class AppService {
             String loaderVersion,
             boolean preferMirror)
             throws AppServiceException {
+        return plan(gameDirectory, minecraftVersion, loader, loaderVersion, preferMirror,
+                LoaderOptions.none());
+    }
+
+    /**
+     * Builds an installation plan that also carries the user's optional loader choices.
+     *
+     * <p>Same contract as the five-argument form; the extra parameter only reaches the
+     * loader provider, which decides whether it can honour it. A loader with no
+     * companion API ignores it.
+     *
+     * @param gameDirectory absolute target directory
+     * @param minecraftVersion the base game version
+     * @param loader the loader, or {@link LoaderId#VANILLA}
+     * @param loaderVersion the loader version, empty for vanilla
+     * @param preferMirror whether to prefer the mirror
+     * @param options the user's optional loader choices; {@code null} means none
+     * @throws AppServiceException on metadata failure or an unsupported combination
+     */
+    public InstallPlanner.Planned plan(
+            Path gameDirectory,
+            String minecraftVersion,
+            LoaderId loader,
+            String loaderVersion,
+            boolean preferMirror,
+            LoaderOptions options)
+            throws AppServiceException {
 
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(minecraftVersion, "minecraftVersion");
         Objects.requireNonNull(loader, "loader");
+        LoaderOptions effective = options == null ? LoaderOptions.none() : options;
 
         try {
             MinecraftVersion version = findVersion(minecraftVersion, preferMirror);
@@ -149,7 +178,7 @@ public final class AppService {
                 List<LoaderVersion> available = provider.listVersions(minecraftVersion);
                 String chosen = requireAvailableVersion(loader, minecraftVersion,
                         loaderVersion, available);
-                addition = provider.prepare(minecraftVersion, chosen);
+                addition = provider.prepare(minecraftVersion, chosen, effective);
                 loaderVersion = chosen;
             }
 
@@ -167,6 +196,27 @@ public final class AppService {
         } catch (IOException e) {
             throw new AppServiceException(loaderError(loader, e));
         }
+    }
+
+    /**
+     * Whether the chosen loader offers a companion API mod for that game version.
+     *
+     * <p>Exposed so the UI can decide whether to show the checkbox at all: offering a
+     * checked box for an artifact that does not exist would promise the user something
+     * the resulting plan cannot deliver.
+     *
+     * @param loader the loader
+     * @param minecraftVersion the base game version
+     * @return whether a companion API mod can be installed with it
+     */
+    public boolean hasCompanionApi(LoaderId loader, String minecraftVersion) {
+        if (loader == null || minecraftVersion == null || !loader.isModLoader()) {
+            return false;
+        }
+        return loaders.find(loader)
+                .filter(LoaderProvider::hasCompanionApi)
+                .map(provider -> provider.hasCompanionApiFor(minecraftVersion))
+                .orElse(false);
     }
 
     /**

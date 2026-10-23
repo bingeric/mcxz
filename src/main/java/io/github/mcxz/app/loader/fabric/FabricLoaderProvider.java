@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.ManagedFile;
+import io.github.mcxz.app.loader.CompanionApi;
 import io.github.mcxz.app.loader.LoaderMetaSource;
+import io.github.mcxz.app.loader.LoaderOptions;
 import io.github.mcxz.app.loader.LoaderProvider;
 import io.github.mcxz.app.loader.LoaderSupport;
 import io.github.mcxz.app.loader.LoaderVersion;
@@ -42,6 +44,7 @@ public final class FabricLoaderProvider implements LoaderProvider {
 
     private final MetadataFetcher fetcher;
     private final LoaderMetaSource metaSource;
+    private final LoaderMetaSource apiSource;
 
     /**
      * @param fetcher fetches metadata documents
@@ -50,8 +53,20 @@ public final class FabricLoaderProvider implements LoaderProvider {
      *     mirror is source policy and must not live in a loader
      */
     public FabricLoaderProvider(MetadataFetcher fetcher, LoaderMetaSource metaSource) {
+        this(fetcher, metaSource, null);
+    }
+
+    /**
+     * @param fetcher fetches metadata documents
+     * @param metaSource where this loader's metadata lives
+     * @param apiSource where Fabric API is published, or {@code null} when the
+     *     companion API cannot be offered at all
+     */
+    public FabricLoaderProvider(
+            MetadataFetcher fetcher, LoaderMetaSource metaSource, LoaderMetaSource apiSource) {
         this.fetcher = java.util.Objects.requireNonNull(fetcher, "fetcher");
         this.metaSource = java.util.Objects.requireNonNull(metaSource, "metaSource");
+        this.apiSource = apiSource;
     }
 
     /** The official metadata root; the application layer decides what to prefer. */
@@ -113,7 +128,43 @@ public final class FabricLoaderProvider implements LoaderProvider {
     }
 
     @Override
+    public boolean hasCompanionApi() {
+        return apiSource != null;
+    }
+
+    /**
+     * Fabric API is published for every game version Fabric itself supports, so the
+     * index is asked rather than assumed: an empty result means the checkbox would
+     * promise a mod that does not exist for that version.
+     *
+     * <p>Failures are swallowed and reported as "no companion API": this only decides
+     * whether a checkbox is shown, and a transient repository error must not break the
+     * loader list the way it would if it propagated.
+     */
+    @Override
+    public boolean hasCompanionApiFor(String minecraftVersion) {
+        if (apiSource == null) {
+            return false;
+        }
+        try {
+            return CompanionApi.fetchPublishedVersions(
+                            CompanionApi.Kind.FABRIC_API, fetcher, apiSource)
+                    .stream()
+                    .anyMatch(version -> CompanionApi.targets(
+                            CompanionApi.Kind.FABRIC_API, version, minecraftVersion));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    @Override
     public LoaderAddition prepare(String minecraftVersion, String loaderVersion) throws IOException {
+        return prepare(minecraftVersion, loaderVersion, LoaderOptions.none());
+    }
+
+    @Override
+    public LoaderAddition prepare(
+            String minecraftVersion, String loaderVersion, LoaderOptions options) throws IOException {
         String versionId = resultingVersionId(minecraftVersion, loaderVersion);
         String path = "v2/versions/loader/" + urlSegment(minecraftVersion)
                 + "/" + urlSegment(loaderVersion) + "/profile/json";
@@ -146,6 +197,10 @@ public final class FabricLoaderProvider implements LoaderProvider {
         ProfileLibraries.Result libraries =
                 ProfileLibraries.read(root.get("libraries"), "the Fabric launch configuration");
         List<ManagedFile> files = new ArrayList<>(libraries.files());
+        if (options != null && options.includeApi() && apiSource != null) {
+            files.addAll(CompanionApi.resolve(
+                    CompanionApi.Kind.FABRIC_API, minecraftVersion, fetcher, apiSource));
+        }
 
         // The profile is written verbatim so that Fabric's own arguments survive
         // intact; only the id is normalised to the directory it lands in.

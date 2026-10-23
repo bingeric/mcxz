@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.ManagedFile;
+import io.github.mcxz.app.loader.CompanionApi;
 import io.github.mcxz.app.loader.LoaderMetaSource;
+import io.github.mcxz.app.loader.LoaderOptions;
 import io.github.mcxz.app.loader.LoaderProvider;
 import io.github.mcxz.app.loader.LoaderVersion;
 import io.github.mcxz.app.loader.MetadataFetcher;
@@ -46,14 +48,27 @@ public final class QuiltLoaderProvider implements LoaderProvider {
 
     private final MetadataFetcher fetcher;
     private final LoaderMetaSource metaSource;
+    private final LoaderMetaSource apiSource;
 
     /**
      * @param fetcher fetches metadata documents
      * @param metaSource where Quilt's metadata lives
      */
     public QuiltLoaderProvider(MetadataFetcher fetcher, LoaderMetaSource metaSource) {
+        this(fetcher, metaSource, null);
+    }
+
+    /**
+     * @param fetcher fetches metadata documents
+     * @param metaSource where Quilt's metadata lives
+     * @param apiSource where Quilted Fabric API is published, or {@code null} when the
+     *     companion API cannot be offered at all
+     */
+    public QuiltLoaderProvider(
+            MetadataFetcher fetcher, LoaderMetaSource metaSource, LoaderMetaSource apiSource) {
         this.fetcher = java.util.Objects.requireNonNull(fetcher, "fetcher");
         this.metaSource = java.util.Objects.requireNonNull(metaSource, "metaSource");
+        this.apiSource = apiSource;
     }
 
     /** The official metadata root; Quilt has no verified mirror for it. */
@@ -111,7 +126,44 @@ public final class QuiltLoaderProvider implements LoaderProvider {
     }
 
     @Override
+    public boolean hasCompanionApi() {
+        return apiSource != null;
+    }
+
+    /**
+     * Quilted Fabric API is published for 1.14 through 1.20.4 only; nothing exists for
+     * 1.21 or the newer version scheme. Rather than hard-code that end date, the
+     * published index is the authority: an empty result means the checkbox would
+     * promise a mod that does not exist.
+     *
+     * <p>Failures are swallowed and reported as "no companion API": this only decides
+     * whether a checkbox is shown, and a transient repository error must not break the
+     * loader list the way it would if it propagated.
+     */
+    @Override
+    public boolean hasCompanionApiFor(String minecraftVersion) {
+        if (apiSource == null) {
+            return false;
+        }
+        try {
+            return CompanionApi.fetchPublishedVersions(
+                            CompanionApi.Kind.QUILTED_FABRIC_API, fetcher, apiSource)
+                    .stream()
+                    .anyMatch(version -> CompanionApi.targets(
+                            CompanionApi.Kind.QUILTED_FABRIC_API, version, minecraftVersion));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    @Override
     public LoaderAddition prepare(String minecraftVersion, String loaderVersion) throws IOException {
+        return prepare(minecraftVersion, loaderVersion, LoaderOptions.none());
+    }
+
+    @Override
+    public LoaderAddition prepare(
+            String minecraftVersion, String loaderVersion, LoaderOptions options) throws IOException {
         String versionId = resultingVersionId(minecraftVersion, loaderVersion);
         String path = "v3/versions/loader/" + urlSegment(minecraftVersion)
                 + "/" + urlSegment(loaderVersion) + "/profile/json";
@@ -141,6 +193,10 @@ public final class QuiltLoaderProvider implements LoaderProvider {
         ProfileLibraries.Result libraries =
                 ProfileLibraries.read(root.get("libraries"), "the Quilt launch configuration");
         List<ManagedFile> files = new ArrayList<>(libraries.files());
+        if (options != null && options.includeApi() && apiSource != null) {
+            files.addAll(CompanionApi.resolve(
+                    CompanionApi.Kind.QUILTED_FABRIC_API, minecraftVersion, fetcher, apiSource));
+        }
 
         String profileText = io.github.mcxz.app.loader.LoaderSupport
                 .withNormalizedProfileId(body, versionId);
