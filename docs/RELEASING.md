@@ -111,30 +111,39 @@
 
 ### 3.1 当前可用的任务与已知缺陷
 
-| 任务 | 作用 | 实测状态（2026-10-21） |
+| 任务 | 作用 | 实测状态（2026-10-23） |
 |---|---|---|
 | `installDist` | 生成 `build/install/mcxz/`（`bin/` 启动脚本 + `lib/` 全部 jar） | ✅ 成功 |
-| `jpackageImage` | 调 `jpackage --type app-image` 生成 `build/jpackage/MCXZ/` | ❌ **失败** |
+| `jpackageImage` | 调 `jpackage --type app-image` 生成 `build/jpackage/MCXZ/` | ⚪ **无法在本沙箱验证**（外部限制，见下） |
 
-`jpackageImage` 失败原因（实测输出，原文）：
+**已修好的历史缺陷**：`--main-jar` 曾经传成 `mcxz-0.1.0-SNAPSHOT.jar` 而 `--input` 指向
+`build/install/mcxz`，jpackage 因在主目录根部找不到主 jar 报
 
 ```
 错误: 在指定目录中找不到指定的主 JAR 文件 mcxz-0.1.0-SNAPSHOT.jar
 ```
 
-根因：`--main-jar` 传的是 `mcxz-0.1.0-SNAPSHOT.jar`，但 `installDist` 把 jar 放在
-`build/install/mcxz/lib/` 而不是 `--input` 目录根部。实测 `build/install/mcxz/lib/`
-确认 jar 在 `lib/` 下（`--input` 指向 `build/install/mcxz`）。
+现已在 [`build.gradle.kts`](../build.gradle.kts) 改为 `--input build/install/mcxz/lib`
+（`--main-jar` 相对 `--input` 解析），并把 `--app-version` 规范化成三段数字
+（jpackage 不接受 `0.1.0-SNAPSHOT` 这种 SemVer 预发布后缀）。**上述报错已不再出现。**
 
-修法（**属于 `build.gradle.kts`，只有 Lead 能改**）二选一：
+**当前阻塞点不是配置，而是环境**：`jpackage` 在本会话的沙箱里对**任何**目标目录都报
 
-- `--main-jar` 改为 `lib/mcxz-<version>.jar`；或
-- `--input` 改为 `build/install/mcxz/lib`（此时要在产物里自己组织 `bin/`）。
+```
+错误: 目标目录 D:\mcxz\build\jpackage 不可写
+错误: 目标目录 D:\mcxz\.bootstrap\jpkg-root\out 不可写
+错误: 目标目录 C:\Users\eric\AppData\Local\Temp\dsh-.../mcxz-jpkg 不可写
+```
 
-> 我尝试在本机验证修法是否生效，但 jpackage 在本会话的沙箱内对任意目标目录都报
-> 「目标目录 … 不可写」（连一个 Hello World 的 app-image 都建不出来），无法完成验证。
-> **待确认（负责人：lead）**：在正常权限的环境下修好 `--main-jar` 后，
-> `jpackageImage` 是否能真正产出可运行的 app-image。
+而同一进程里 PowerShell 与普通 JVM **都能正常写入这些目录**（实测 `New-Item` / `Files.writeString`
+均成功）。差异的线索是：`Files.isWritable(...)` 在这个沙箱内对**所有**路径（含工作区、`build/`、
+`java.io.tmpdir`）一律返回 `false`——jpackage 的「目标目录可写」预检依赖的就是这类探测，
+于是它在走到真正写盘之前就退出了。
+
+结论：**`jpackageImage` 的配置已就绪，但产物必须在沙箱外验证。**
+待确认（负责人：lead）：在正常权限的 Windows / Linux / macOS 上跑 `installDist` + `jpackageImage`，
+确认能产出可运行的 app-image。
+
 
 ### 3.2 jpackage 产物内含 JDK
 

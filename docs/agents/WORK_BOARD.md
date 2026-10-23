@@ -9,7 +9,7 @@
 
 ## 当前里程碑
 
-**M6 打包、真机安装验证、启动器兼容验证** → 进行中（安装验证已完成，仅剩启动器兼容验证）
+**M12 文档同步与全量真机回归** → 进行中
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
@@ -19,7 +19,13 @@
 | M3 | Fabric / Quilt 加载器 | Done |
 | M4 | Forge / NeoForge 加载器 | Done |
 | M5 | JavaFX UI + 应用编排 | Done |
-| M6 | 打包、真机安装验证、启动器兼容验证 | In Progress（安装验证 Done，启动器验证待用户） |
+| M6 | 打包、真机安装验证、启动器兼容验证 | Done（安装验证 ✅；启动器兼容由用户 2026-10-22 实测通过） |
+| M7 | 配置持久化（`UserConfig`） | Done |
+| M8 | 多语言基础设施 + 英语（`app.i18n`，中英各 287 key） | Done |
+| M9 | 下载源三档（`SourceMode`：自动 / 优先官方 / 优先镜像） | Done |
+| M10 | 版本选项卡 + 远古版资源物化 | Done |
+| M11 | Fabric / Quilt 可选伴生 API + 元数据源排序修复 | Done |
+| M12 | 文档同步与全量真机回归 | In Progress |
 
 ## 任务表
 
@@ -35,11 +41,17 @@
 | T-008 | Vanilla 安装器 | lead | Done | `src/main/java/io/github/mcxz/app/loader/vanilla/**` | T-006,T-007 | 真实生成可被启动器识别的版本目录 ✅ 3643 文件 |
 | T-009 | Fabric/Quilt 加载器 | lead | Done | `src/main/java/io/github/mcxz/app/loader/{fabric,quilt}/**` | T-008 | 真实安装 profile ✅ Fabric 3651 / Quilt 3657 文件 |
 | T-010 | Forge/NeoForge 加载器（方案 B，自实现 processor 链） | loader-researcher | Done | `src/main/java/io/github/mcxz/app/loader/{forge,neoforge}/**`、`loader/BinaryFetcher.java` 及其测试 | T-008 | 真实运行 processor 并落地 ✅ Forge 3706 / NeoForge 4021 文件，109 个测试 |
-| T-011 | 应用编排 `app.application` | lead | Done | `src/main/java/io/github/mcxz/app/application/**` | T-007,T-009,T-010 | 端到端安装一次成功 ✅ 五次 |
+| T-011 | 应用编排 `app.application` | lead | Done | `src/main/java/io/github/mcxz/app/application/**` | T-007,T-009,T-010 | 端到端安装一次成功 ✅ 六次 |
 | T-012 | JavaFX UI `app.ui` | lead | Done | `src/main/java/io/github/mcxz/app/ui/**`、`src/main/resources/**` | T-011 | GUI 可启动、可完成一次安装 ✅ 截图验收 |
 | T-013 | 打包与发行 | lead | Review | `build.gradle.kts`、`docs/RELEASING.md` | T-012 | jpackage 任务已配置；**沙箱内无法验证产物（目标目录不可写）** |
-| T-014 | 真实安装验证（5 类加载器） | lead | Done | `.test-game*/**`、`docs/LOADER_SUPPORT_MATRIX.md` | T-012 | 5 类加载器真实安装 + 产物核验 ✅ 全部通过 |
-| T-015 | 启动器兼容验证 | user | Pending | 外部 HMCL/PCL | T-014 | 用户确认可被识别 |
+| T-014 | 真实安装验证（5 类加载器） | lead | Done | `.test-game*/**`、`docs/LOADER_SUPPORT_MATRIX.md` | T-012 | 5 类加载器 + 远古版 1.6.4 真实安装 + 产物核验 ✅ 全部通过 |
+| T-015 | 启动器兼容验证 | user | Done | 外部 HMCL/PCL | T-014 | ✅ 用户实测通过：可正常在 HMCL 和 PCL 打开（2026-10-22） |
+| T-016 | 配置持久化（`UserConfig`） | lead | Done | `runtime/UserConfig.java`、其测试 | T-012 | 语言与下载源选择在重启后保留 ✅ |
+| T-017 | 多语言基础设施 + 英语 | lead | Done | `i18n/**`、`resources/**/i18n/**`、`domain/{Note,AppError}.java` | T-012 | 中英各 287 key 对齐、无 CJK 残留、13+ 个 Messages 测试 ✅ |
+| T-018 | 下载源三档 | lead | Done | `domain/SourceMode.java`、`source/**`、`AppContext`、UI 下拉 | T-017 | 三档可热切换并持久化；元数据排序按模式 ✅ 5+7 测试 |
+| T-019 | 版本选项卡 + 远古版资源物化 | lead | Done | `metadata/AprilFools.java`、`domain/VersionCategory.java`、`filesystem/LegacyAssets.java`、`InstallPlan.MaterializeAssetsStep` | T-018 | 五选项卡计数自洽；1.6.4 真机安装落 1120 个虚拟资源 ✅ |
+| T-020 | Fabric / Quilt 可选伴生 API | lead | Done | `loader/CompanionApi.java`、`loader/LoaderOptions.java`、`metadata/MavenMetadata.java`、各 provider | T-019 | 两个 API 真实落盘且 SHA-1 与厂商一致；UI 按可用性显示复选框 ✅ |
+| T-021 | 文档同步与本轮回归 | lead | In Progress | `docs/**`、`README.md` | T-015..T-020 | 六次真实安装 + 412 测试 + 双语截图全部记录进文档 |
 
 ## 契约变更请求
 
@@ -51,12 +63,24 @@
 - `docs-writer`：交付 14 份文档（THIRD_PARTY_NOTICES、LICENSING、THIRD_PARTY_CODE、TESTING、RELEASING、ERROR_HANDLING_AND_LOGGING、INSTALLATION_PIPELINE、LAUNCHER_COMPATIBILITY、LOADER_SUPPORT_MATRIX、SOURCES_AND_MIRRORS、adr/0004、agents 模板三件）。
 - `test-writer`：交付 download/filesystem 两包共 53 个测试，并发现两个真实缺陷（镜像优先级排序、worker 异常导致文件从 BatchResult 消失）。
 
-## 质量门禁实况（2026-10-22）
+## 质量门禁实况（2026-10-23）
 
 | 命令 | 结果 |
 |---|---|
-| `.\gradlew.bat test` | ✅ BUILD SUCCESSFUL，**294 tests / 0 failures / 0 errors**（22 suite） |
+| `.\gradlew.bat test` | ✅ BUILD SUCCESSFUL，**36 suites / 412 tests / 0 failures / 0 errors** |
 | `.\gradlew.bat check` | ✅ BUILD SUCCESSFUL |
 | `.\gradlew.bat build -x integrationTest` | ✅ BUILD SUCCESSFUL |
-| `.\gradlew.bat integrationTest` | ✅ 五次真实安装全部 PASSED（vanilla / fabric / quilt / forge / neoforge） |
+| `.\gradlew.bat integrationTest` | ✅ 六次真实安装全部 PASSED（vanilla 1.20.1 / fabric+API / quilt+API / forge 1.20.1 / neoforge 1.21.1 / 远古版 1.6.4） |
 | `jpackageImage` | ⚪ **未运行**——沙箱内 jpackage 对任何目录报「目标目录不可写」 |
+| GUI 双语截图 | ✅ `scene.snapshot` 各 960×680，中英两套均已核对 |
+
+## M7–M11 详情（2026-10-23 完成）
+
+| 里程碑 | 交付物 | 关键真实缺陷 |
+|---|---|---|
+| M7 | `runtime/UserConfig`（`%APPDATA%\MCXZ\config.properties`，原子保存） | — |
+| M8 | `i18n/Messages`、`domain/Note`、`AppError` 改为 `messageKey + args`、两个 bundle | `ResourceBundle` 回退污染（英文界面显示中文） |
+| M9 | `domain/SourceMode`、`SourceResolver.mode()`、UI 下拉三档 | 镜像候选排序违反 priority；资源对象反过来该优先官方（慢 10×） |
+| M10 | `metadata/AprilFools`、`domain/VersionCategory`、`filesystem/LegacyAssets`、`InstallPlan.MaterializeAssetsStep` | 五个选项卡在 386px 列宽下被 `HBox` 静默截断 |
+| M11 | `loader/CompanionApi`、`LoaderOptions`、`metadata/MavenMetadata`、`FABRIC_MAVEN`/`QUILT_MAVEN` | `mavenSource` 写死 `LOADER_INSTALLER` 导致 Quilt API 无源；`orderedSources` 不看 `SourceMode` 导致 AUTO 先撞挂死主机（61.6s → 2.3s） |
+| M12 | 六份文档同步、README、本看板 | — |

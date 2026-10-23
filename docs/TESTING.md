@@ -10,16 +10,17 @@
 
 | 事实 | 实测依据 |
 |---|---|
-| `src/test` 目录**尚不存在** | 项目树仅含 `src/main/java` |
-| `src/integrationTest` 目录**尚不存在** | 同上 |
-| `.\gradlew.bat test` 当前输出 `:test NO-SOURCE`，但仍 `BUILD SUCCESSFUL` | 2026-10-21 实跑 |
-| `mcxz.test.offline` 系统属性**已由 Gradle 设置**（`true` / `false`），但**当前源码里没有任何地方读取它** | `grep -r "mcxz.test.offline" src/` 无匹配 |
+| `src/test/java` 有 **36 个测试类 / 412 个测试，全绿** | 2026-10-23 实跑 `gradlew.bat test`，从 `build/test-results/test/TEST-*.xml` 逐个数累加 |
+| `src/integrationTest/java` 有 `RealInstallTest`，需要真实网络 | 六次真实安装（五类加载器 + 远古版 1.6.4）全部 PASSED |
+| `.\gradlew.bat test` 离线可跑，**不访问网络** | 全部用 fake / 桩驱动；HTTP 相关测试注入 `HttpClientFacade` 或 `MetadataFetcher` 桩 |
+| `mcxz.test.offline` 系统属性已由 Gradle 设置（`true` / `false`），但**源码里仍无读取点** | `grep` 只命中 `mcxz.test.gameDir`（`RealInstallTest.java:43`） |
 
-含义：**测试基础设施是空的**。因此「`gradlew test` 通过」现在**不代表任何测试通过**，
-交接与发布说明里不得把它写成「测试全部通过」，必须写
-「`:test NO-SOURCE`，尚无测试用例」。
+含义：`gradlew test` 通过**确实代表 412 个测试通过**（与早期 `:test NO-SOURCE` 的情况不同）。
+但 `mcxz.test.offline` 目前仍是个**只写不读**的属性——它表达的是「`test` 任务应当离线」，
+而这条约束现在靠「测试代码本身不联网」来保证，不是靠这个属性强制。
 
-增加第一条测试时，第一件事是**让 `mcxz.test.offline` 真正起作用**（§3）。
+> 未做的事：没有给 `test` 加一个「检测到 socket 就失败」的守卫。若将来要真正强制离线，
+> 第一件事是让 `mcxz.test.offline` 起作用（§3）。
 
 ## 2. 测试金字塔
 

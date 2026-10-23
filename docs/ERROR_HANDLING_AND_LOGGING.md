@@ -2,20 +2,23 @@
 
 > 这份文档回答什么问题：**MCXZ 的错误分多少类、每类可不可重试、哪些错误该切源哪些该让用户改输入、日志长什么样、哪些内容绝对不能进日志？**
 
-- 本文档事实截止时间：**2026-10-21**
+- 本文档事实截止时间：**2026-10-23**
 - 验证等级：**源码逐行阅读**（`ErrorType` / `AppError` / `TaskState` / `AppLogger` / `RedactingLogger` / `HttpFetcher` / `FileDownloader` / `DownloadEngine` / `ProcessRunner`）。
 - 事实来源：[`ErrorType.java`](../src/main/java/io/github/mcxz/app/domain/ErrorType.java)、[`AppError.java`](../src/main/java/io/github/mcxz/app/domain/AppError.java)、[`TaskState.java`](../src/main/java/io/github/mcxz/app/domain/TaskState.java)、[`AppLogger.java`](../src/main/java/io/github/mcxz/app/logging/AppLogger.java)、[`RedactingLogger.java`](../src/main/java/io/github/mcxz/app/logging/RedactingLogger.java)、[`HttpFetcher.java`](../src/main/java/io/github/mcxz/app/download/HttpFetcher.java)、[`FileDownloader.java`](../src/main/java/io/github/mcxz/app/download/FileDownloader.java)、[`ProcessRunner.java`](../src/main/java/io/github/mcxz/app/runtime/ProcessRunner.java)
 
-## 1. 错误模型：三个字段 + 两个布尔
+## 1. 错误模型：三个字段 + 异常 + 两个布尔
 
-`AppError` 是 record `(ErrorType type, String message, String detail, Throwable cause)`：
+`AppError` 是 record `(ErrorType type, String messageKey, List<Object> args, String detail, Throwable cause)`：
 
 | 字段 | 用途 | 约束 |
 |---|---|---|
 | `type` | 稳定分类，UI 据此决定「重试 / 换源 / 让用户改输入」 | 新增类型必须同步更新本文档（`ErrorType` 类注释明确要求） |
-| `message` | **展示给用户**的一句话 | **绝不能**含 token、绝对用户目录路径、原始服务器响应体 |
-| `detail` | 给日志与技术排查用的补充 | 默认 `""`（`null` 会被归一化） |
-| `cause` | 原始异常 | `AppError.of(type, message, cause)` 用 `cause.getClass().getSimpleName()` 生成 detail |
+| `messageKey` | **展示给用户**的文案 key（`messages.properties` / `messages_zh.properties`） | 必须两个 bundle 都有该 key；缺失时 `Messages` 回退为 key 本身 |
+| `args` | 填进文案占位符的参数（`String.format` 语义） | 只有**值**进来；绝不把完整 URL 或绝对路径拼进 key |
+| `detail` | 给日志与技术排查用的补充，**不翻译** | 默认 `""`（`null` 会被归一化）；允许英文/主机名/状态码 |
+| `cause` | 原始异常 | `AppError.of(type, key, cause)` 用 `cause.getClass().getSimpleName()` 生成 detail |
+
+`describe()` 按当前 UI 语言渲染文案，`describe(Locale)` 用于日志（固定 `Messages.ENGLISH`）。**`message()` 这个访问器已不存在**——残留调用会在编译期被抓住。
 
 两个布尔由 `ErrorType` 携带，不是调用点随便定的：
 
@@ -151,22 +154,33 @@ if (lastError != null && !lastError.isRetryable()) {
  :: <异常类 SimpleName>: <已脱敏的异常 message>
 ```
 
-例：
+例（**日志行永远是英文**，用户 m03081 裁定：日志要能贴进 issue 被所有人读懂）：
 
 ```
-14:02:11 W [mcxz-download] 文件失败：CHECKSUM_MISMATCH 文件校验失败（SHA-1 不匹配） | expected <n> bytes, wrote <m>
+14:02:11 W [mcxz-download] download failed: CHECKSUM_MISMATCH checksum mismatch (SHA-1) | expected <n> bytes, wrote <m>
 ```
+
+### 6.3 日志去向：文件 + UI，同一个 logger
+
+| sink | 类 | 行为 |
+|---|---|---|
+| 文件 | [`LogFiles`](../src/main/java/io/github/mcxz/app/logging/LogFiles.java) | `<UserConfig 目录>/logs/mcxz.log`，追加写；单文件超 4 MB 时轮转为 `mcxz.1.log` / `mcxz.2.log` / `mcxz.3.log` 并保留 3 代 |
+| 界面 | [`LogStream`](../src/main/java/io/github/mcxz/app/ui/LogStream.java) | 缓冲最多 2000 行，`attach` 前的行按序重放；`Platform.runLater` 投递到 JavaFX 线程 |
+
+两者挂在**同一个** `RedactingLogger` 上（`AppContext.create(mode, LogStream, LogFiles.sink(...))`），因此 §6.1 承诺的「UI 显示与文件一模一样的行」是结构性保证，而不是两条独立代码路径的巧合。`MainController` 的所有状态更新走 `logThroughLogger(key, args)`，不让本地化文案只进面板。
+
+文件写失败**不中止安装**：`LogFiles` 把 `IOException` 吞掉（「an unwritable profile directory is a reason to lose the log, not a reason to refuse to start」）。界面 sink 抛异常同样被 `RedactingLogger` 隔离。
 
 级别首字母：`D` / `I` / `W` / `E`。
 
-### 6.3 级别使用约定
+### 6.4 级别使用约定
 
 | 级别 | 用途 | 典型内容 |
 |---|---|---|
-| `DEBUG` | 逐文件的细节，默认**不输出**（阈值为 `INFO`） | 「校验通过：<path>」、processor 的每一行输出 `[<label>] <line>`、候选 URL |
-| `INFO` | 用户级进度节点 | 「MCXZ 启动，下载源：…」、「开始下载 N 个文件（并发 M）」、「安装完成：<id> → <dir>」、「步骤 i/n：…」 |
-| `WARN` | 可恢复的问题 | 「下载失败，将重试（第 N 次）」、「改用备用下载源」、「获取<what>失败（host）」、「下载线程池未在 5 秒内退出」 |
-| `ERROR` | 导致安装中止的问题 | 「有 N 个文件下载失败，安装中止」、「下载线程异常：<类名>」 |
+| `DEBUG` | 逐文件的细节，默认**不输出**（阈值为 `INFO`） | `checksum ok: <path>`、processor 的每一行输出 `[<label>] <line>`、候选 URL |
+| `INFO` | 用户级进度节点 | `MCXZ starting, download source mode: AUTO`、`Version manifest loaded: 920 versions, latest release 26.3`、`Starting install of <id> into <dir>`、`Legacy assets: 1120 linked, 0 copied, 0 already present, 0 failed` |
+| `WARN` | 可恢复的问题 | `Download stalled, retrying`、`Switching to a fallback download source: <path>`、`Fetching <what> failed (<host>)`、`Download pool did not exit within 5s` |
+| `ERROR` | 导致安装中止的问题 | `N files failed to download; install aborted`、`download worker threw: <class>` |
 
 `RedactingLogger.trimTo(int max)` 只保留最后 N 行，防止长安装把内存撑爆。`lines()` 返回缓冲区副本供 UI 在窗口晚开时回填。
 
@@ -185,13 +199,15 @@ for (String secret : redactions) out = out.replace(secret, "<redacted>");
 | 为 null | 返回 `""` |
 | 覆盖范围 | message 与异常 message 都会被脱敏 |
 
-⚠️ **已知缺口**：`AppContext.create` 目前是
+✅ **已接线**（2026-10-23）：`AppContext.redactions()` 收集以下几项并交给 `RedactingLogger.create(...)`：
 
-```java
-RedactingLogger.create(AppLogger.Level.INFO, List.of(), sinks)
-```
+| 收集的 secret | 跳过条件 |
+|---|---|
+| `System.getProperty("user.home")` | `blank`、长度 ≤ 3、`root` / `user` 这类通用名 |
+| `user.home` 的 `/` 分隔变体（Windows 上是 `\`） | 同上 |
+| `System.getProperty("user.name")` | `blank` |
 
-——`redactions` 传的是**空列表**，即当前**没有任何路径被自动脱敏**。要让它生效，必须在组合根把用户目录与游戏目录传进去。待确认（负责人：lead）：何时接入、接入哪些路径。
+脱敏只做字面替换，因此「同一路径的另一种写盘方式」不会被自动覆盖——这是刻意保持的简单性，宁可少匹配也不要正则误伤。游戏目录本身仍按绝对路径写进日志，因为「装到哪个目录」是排查安装问题的第一手信息，且 `LogFiles` 的落点已经带用户目录前缀。
 
 ### 7.1 绝对不许进日志的内容
 
@@ -254,9 +270,11 @@ RedactingLogger.create(AppLogger.Level.INFO, List.of(), sinks)
 
 | 项 | 状态 |
 |---|---|
-| `RedactingLogger` 的实际 `redactions` 为空列表 | 待确认（负责人：lead）——脱敏机制存在但未接线，见 §7 |
-| 日志写入文件的具体路径与轮转策略 | 待确认（负责人：lead）——`RedactingLogger` 只负责格式化与分发，文件 sink 由调用方提供 |
+| `RedactingLogger` 的实际 `redactions` | ✅ 已接线（2026-10-23）：`AppContext.redactions()` 收集 `user.home`（含 `/` 变体）与 `user.name`，跳过空白、长度 ≤ 3 的 home、以及 `root` / `user` 这类通用名 |
+| 日志写入文件的具体路径与轮转策略 | ✅ 已实现（2026-10-23）：`LogFiles`，路径 `<UserConfig 目录>/logs/mcxz.log`（Windows 即 `%APPDATA%\MCXZ\logs\mcxz.log`），单文件上限 4 MB，超限后按 `mcxz.1.log` / `mcxz.2.log` / `mcxz.3.log` 逐级下移、保留 3 代 |
+| UI 日志与日志文件是否同源 | ✅ 已保证（2026-10-23）：两条 sink（`LogStream` + `LogFiles`）挂在同一个 `RedactingLogger` 上，`MainController` 的所有状态更新都走 `logThroughLogger(...)`，不再有「只写面板不写文件」的路径 |
 | 日志级别是否提供给用户切换 | 待确认（负责人：lead）——当前 `AppContext` 硬编码 `Level.INFO` |
 | `ProcessRunner` 的 processor 输出是否该进 UI | 待确认（负责人：lead）——当前只在 `DEBUG` 级别 |
-| `TARGET_CONFLICT` 的实际触发点 | 待确认（负责人：lead）——枚举已定义，目录预检实现尚在完善中 |
+| `TARGET_CONFLICT` 的实际触发点 | ✅ 已确认（2026-10-23）：`StagingArea.InstallBusyException`（`.mcxz-install.lock` 抢锁失败）→ `Installer.execute` 转 `TARGET_CONFLICT` |
 | Linux / macOS 上的路径脱敏效果 | ⚪ 未实测 |
+| 日志内容语言 | ✅ 已定（2026-10-23，用户裁定）：**日志行永远是英文**（`Messages.ENGLISH`），界面文案跟随语言。两者不一致是刻意的：日志要能贴进 issue 被所有人读懂 |

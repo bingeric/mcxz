@@ -1,6 +1,7 @@
 package io.github.mcxz.app.install;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -63,6 +64,17 @@ class RealInstallTest {
         return override == null || override.isBlank() ? "" : override;
     }
 
+    /**
+     * Whether to ask for the loader's companion API.
+     *
+     * <p>Transcribed here because the option is invisible in the plan: a Missing
+     * Fabric API does not break the install, it only makes every mod fail at
+     * runtime, so nothing downstream would notice it was dropped.
+     */
+    private static boolean includeApi() {
+        return Boolean.parseBoolean(System.getProperty("mcxz.test.includeApi", "false"));
+    }
+
     @Test
     @DisplayName("a real vanilla install produces a directory a launcher can read")
     void vanillaInstall() throws Exception {
@@ -85,7 +97,8 @@ class RealInstallTest {
 
         InstallPlanner.Planned planned;
         try {
-            planned = service.plan(target, minecraftVersion, loader, wantedLoaderVersion, true);
+            planned = service.plan(target, minecraftVersion, loader, wantedLoaderVersion, true,
+                    new io.github.mcxz.app.loader.LoaderOptions(includeApi()));
         } catch (AppService.AppServiceException e) {
             throw new AssertionError("规划失败: " + e.error().describe(io.github.mcxz.app.i18n.Messages.ENGLISH)
                     + " / " + e.error().detail(), e);
@@ -155,6 +168,24 @@ class RealInstallTest {
         // A staged install that failed to commit would leave these behind.
         assertTrue(!Files.isDirectory(target.resolve(".mcxz-staging")),
                 "临时目录未被清理: " + target.resolve(".mcxz-staging"));
+
+        // When the user asked for the companion API, prove a jar actually landed.
+        // The install succeeds either way, so without this check a silent drop of
+        // the option would go unnoticed until a mod failed to load.
+        if (includeApi() && loader.isModLoader()) {
+            Path mods = target.resolve("mods");
+            assertTrue(Files.isDirectory(mods), "请求了 API 但 mods 目录不存在: " + mods);
+            try (java.util.stream.Stream<Path> jars = Files.list(mods)) {
+                List<Path> files = jars.filter(Files::isRegularFile).toList();
+                assertFalse(files.isEmpty(), "请求了 API 但 mods 目录是空的: " + mods);
+                for (Path jar : files) {
+                    assertTrue(Files.size(jar) > 100_000,
+                            "API jar 体积过小，可能是错误页: " + jar + " = " + Files.size(jar));
+                    System.out.println("[install] api " + jar.getFileName()
+                            + " bytes=" + Files.size(jar));
+                }
+            }
+        }
 
         StringBuilder sb = new StringBuilder();
         for (io.github.mcxz.app.domain.Note line : outcome.warnings()) {

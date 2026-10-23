@@ -2,7 +2,7 @@
 
 > 这份文档回答什么问题：**五种加载器各自处在「设计支持 / 实现完成 / 真实安装验证 / 启动器兼容验证」的哪一档，以及哪些「加载器 × MC 版本」组合有真实证据、哪些只是设计上应该可行？**
 
-- 本文档事实截止时间：**2026-10-22**
+- 本文档事实截止时间：**2026-10-23**
 - 验证等级：**四档状态依据源码与实测记录逐项核对**；加载器元数据端点为**真实请求实测**；Forge / NeoForge 的安装机制来自研究阶段真实运行官方 installer 的记录（[`docs/research/forge-neoforge-install.md`](research/forge-neoforge-install.md)）。**MCXZ 已对全部 5 个加载器各完成至少一次端到端真实安装。**
 - 事实来源：[`AppContext.java`](../src/main/java/io/github/mcxz/app/application/AppContext.java)、[`src/main/java/io/github/mcxz/app/loader/`](../src/main/java/io/github/mcxz/app/loader/)、[`docs/ARCHITECTURE.md`](ARCHITECTURE.md)、[`README.md`](../README.md)、[`docs/research/forge-neoforge-install.md`](research/forge-neoforge-install.md)
 
@@ -21,17 +21,17 @@
 
 | 加载器 | 设计支持 | 实现完成 | 真实安装验证 | 启动器兼容验证 | 依据 |
 |---|---|---|---|---|---|
-| **Vanilla（原版）** | ✅ | ✅ | ✅ **1.20.1** | ⚪ **未验证** | 装入 `D:\mcxz\.test-game`：3643 文件 / 735815529 B / `versions/1.20.1/1.20.1.json` 34974 B / `id=1.20.1` / `mainClass=net.minecraft.client.main.Main` |
-| **Fabric** | ✅ | ✅ | ✅ **0.20.1 + MC 1.20.1** | ⚪ **未验证** | 装入 `D:\mcxz\.test-game-fabric`：3651 文件 / 737750839 B / `id=fabric-loader-0.20.1-1.20.1` / `inheritsFrom=1.20.1` / `KnotClient` / profile 2862 B |
-| **Quilt** | ✅ | ✅ | ✅ **0.20.0-beta.9 + MC 1.20.1** | ⚪ **未验证** | 装入 `D:\mcxz\.test-game-quilt`：3657 文件 / 577643 ms / `id=quilt-loader-0.20.0-beta.9-1.20.1` / `inheritsFrom=1.20.1` / `KnotClient` / profile 1449 B。**Quilt 的库没有 hash，落盘时不可校验** |
-| **Forge** | ✅ | ✅ | ✅ **47.4.28 + MC 1.20.1** | ⚪ **未验证** | 装入 `D:\mcxz\.test-game-forge`：3706 文件 / 760209314 B / 856214 ms / `id=1.20.1-forge-47.4.28` / `BootstrapLauncher` / profile 16629 B；**6 个 client processor 产物全部落盘**（srg 18842082 / slim 12592249 / extra 10436626 / mappings 8001795 / merged 4558114 / forge-client 4848997） |
-| **NeoForge** | ✅ | ✅ | ✅ **21.1.264 + MC 1.21.1** | ⚪ **未验证** | 装入 `D:\mcxz\.test-game-neoforge`：4021 文件 / 946568597 B / `requiredJavaMajor=21` / `id=neoforge-21.1.264` / `BootstrapLauncher` / profile 21253 B；processor 产物齐全（srg 18725656 / slim 14464635 / extra 12372293 / mappings 9598610 / merged 5636727 / neoforge-client 5698524） |
+| **Vanilla（原版）** | ✅ | ✅ | ✅ **1.20.1** | ✅ **HMCL + PCL 已识别** | 装入 `D:\mcxz\.test-game`：3643 文件 / 735815529 B / `versions/1.20.1/1.20.1.json` 34974 B / `id=1.20.1` / `mainClass=net.minecraft.client.main.Main` |
+| **Fabric** | ✅ | ✅ | ✅ **0.20.1 + MC 1.20.1** | ✅ **HMCL + PCL 已识别** | 装入 `D:\mcxz\.test-game-fabric`：3651 文件 / 737750839 B / `id=fabric-loader-0.20.1-1.20.1` / `inheritsFrom=1.20.1` / `KnotClient` / profile 2862 B |
+| **Quilt** | ✅ | ✅ | ✅ **0.20.0-beta.9 + MC 1.20.1** | ✅ **HMCL + PCL 已识别** | 装入 `D:\mcxz\.test-game-quilt`：3657 文件 / 577643 ms / `id=quilt-loader-0.20.0-beta.9-1.20.1` / `inheritsFrom=1.20.1` / `KnotClient` / profile 1449 B。**Quilt 的库没有 hash，落盘时不可校验** |
+| **Forge** | ✅ | ✅ | ✅ **47.4.28 + MC 1.20.1** | ✅ **HMCL + PCL 已识别** | 装入 `D:\mcxz\.test-game-forge`：3706 文件 / 760209314 B / 856214 ms / `id=1.20.1-forge-47.4.28` / `BootstrapLauncher` / profile 16629 B；**6 个 client processor 产物全部落盘**（srg 18842082 / slim 12592249 / extra 10436626 / mappings 8001795 / merged 4558114 / forge-client 4848997） |
+| **NeoForge** | ✅ | ✅ | ✅ **21.1.264 + MC 1.21.1** | ✅ **HMCL + PCL 已识别** | 装入 `D:\mcxz\.test-game-neoforge`：4021 文件 / 946568597 B / `requiredJavaMajor=21` / `id=neoforge-21.1.264` / `BootstrapLauncher` / profile 21253 B；processor 产物齐全（srg 18725656 / slim 14464635 / extra 12372293 / mappings 9598610 / merged 5636727 / neoforge-client 5698524） |
 
 补充说明：
 
-- 「实现完成」的判据是**代码存在且单元测试通过**。当前 `src/test/java` 下共 22 个测试类 / **294 个测试**，其中 `app.loader.*` 有 6 个 suite / 109 个测试（`BinaryFetcherTest`、`ForgeLoaderProviderTest`、`ForgeProcessorStepsTest`、`ForgeVersionDiscoveryTest`、`InstallerProfileTest`、`NeoForgeLoaderProviderTest`）。
+- 「实现完成」的判据是**代码存在且单元测试通过**。当前 `src/test/java` 下共 **36 个测试类 / 412 个测试**，其中 `app.loader.*` 有 8 个 suite（`BinaryFetcherTest`、`CompanionApiTest`、`ForgeLoaderProviderTest`、`ForgeProcessorStepsTest`、`ForgeVersionDiscoveryTest`、`InstallerProfileTest`、`NeoForgeLoaderProviderTest`，以及 `loader/fabric/` 与 `loader/quilt/` 下各一个 provider 测试）。
 - 「真实安装验证」一列**5/5 全部通过**，均为在独立空目录中跑完整安装（下载 → 校验 → processor → 验证 → 落盘），产物 `versions/<id>/<id>.json` 的 `id` 与目录名一致。
-- 「启动器兼容验证」一列**仍全空**：需要在 HMCL / PCL 中实际识别并启动，尚未由用户在真实启动器里确认。这是当前唯一未达成的档位。
+- 「启动器兼容验证」一列**已由用户在 HMCL 与 PCL 中实测通过**（2026-10-22 用户口头确认「可以正常在 hmcl 和 pcl 打开」）。**逐启动器 × 逐版本的完整矩阵仍未逐格核对**，见 [`docs/LAUNCHER_COMPATIBILITY.md`](LAUNCHER_COMPATIBILITY.md)。
 - 各次安装耗时差异极大（Fabric 约 17 分钟、Quilt 9.6 分钟、Forge 14.3 分钟），主要取决于镜像抖动与重试，不是固定成本。
 
 ## 3. 表二：加载器 × MC 版本覆盖（有真实证据的组合）
@@ -97,6 +97,24 @@ Forge 1.14.4 起不来的根因：ModLauncher 4.1.0 的 `Java9ClassLoaderUtil` �
 
 Fabric / Quilt 的 id 是**沿用厂商自己的约定**而不是自创：启动器与用户都认得它，且 profile 内部本来就嵌着这个 id。
 
+## 5.1 Fabric / Quilt 的可选伴生 API
+
+Fabric 与 Quilt 各自有一个「几乎所有模组都依赖」的伴生库，MCXZ 把它们做成**可选勾选**（默认勾选），装到 `mods/`：
+
+| 加载器 | 伴生库 | Maven 坐标 | 版本号里的 MC 版本分隔符 | 可用镜像 |
+|---|---|---|---|---|
+| Fabric | Fabric API | `net.fabricmc:fabric-api` | `+`（如 `0.92.12+1.20.1`） | CreeperHost Maven 完整代理；BMCL 对 fabric-api **404** |
+| Quilt | Quilted Fabric API | `org.quiltmc.quilted-fabric-api:quilted-fabric-api` | `-`（如 `7.7.0+0.92.2-1.20.1`） | **无镜像**：CreeperHost 对 `org/quiltmc` 404，BMCL 同样 404，只能走 `maven.quiltmc.org` |
+
+四条实现约束（`CompanionApi.java` 的 javadoc 有同样的记录）：
+
+1. **两个库的 MC 版本后缀分隔符不同**，所以每个 `CompanionApi.Kind` 自带 `minecraftSeparator`，共享启发式会把 `7.7.0+0.92.2-1.20.1` 判错。
+2. **版本号精确匹配，绝不猜**：找不到 `+<mc>` / `-<mc>` 后缀匹配的版本就返回空列表，UI 隐藏复选框，`prepare` 不添加任何文件。
+3. **`+` 在 Quilt Maven 上必须原样保留**：`%2B` 会 404（Fabric 官方/CreeperHost 两者都接受，但原样快 5 倍）。
+4. **SHA-1 取 `.sha1` 侧车**；取不到就用 `FileIntegrity.UNKNOWN`（多点流量，不是坏 jar），但绝不编造哈希。
+
+产物**不进 `versions/<id>/<id>.json`**：作为普通模组放在 `mods/` 即生效，改动 profile 反而会让安装结果与厂商发布的 profile 不一致。
+
 ## 6. Forge / NeoForge 的版本号规则（写实现时最容易错的地方）
 
 | 加载器 | 规则 | 例子 |
@@ -145,10 +163,12 @@ NeoForge 的 14 个版本家族（实测计数）：`20.2.x` 79 / `20.4.x` 245 /
 | 项 | 状态 |
 |---|---|
 | Fabric / Quilt / Vanilla / Forge / NeoForge 的真实安装 | ✅ 全部已实测（见 §2 表一） |
-| HMCL / PCL 的实际识别与启动 | ⚪ 未实测——**待用户在启动器中确认**，这是唯一未达成的档位 |
+| HMCL / PCL 的实际识别与启动 | ✅ **已由用户实测通过**（2026-10-22）：「经过测试可以正常在 hmcl 和 pcl 打开」。逐版本矩阵细节见 [`docs/LAUNCHER_COMPATIBILITY.md`](LAUNCHER_COMPATIBILITY.md) |
 | 26.3 的实际安装与启动 | ⚪ 未实测——本机只有 JDK 21，26.3 需 Java 25；Forge 66.0.13 / NeoForge 26.3.0.95 只做了静态解析 + fixture 测试 |
 | MC 1.14.4 的真实安装 | ⚪ 未实测（install_profile `spec=0` 的形状已作为 fixture 覆盖测试）；该版本需 Java 8 才能启动游戏 |
 | Quilt 在 CreeperHost 的可用性 | ❌ `org/quiltmc` 在 CreeperHost 上 404，故无 Quilt Maven 镜像（BMCL `/maven/` 可用） |
+| Fabric API / Quilted Fabric API 的真实安装 | ✅ 两者均已实测落盘且 SHA-1 与厂商公布值一致（`mods/fabric-api-0.92.12+1.20.1.jar` 2137232 B、`mods/quilted-fabric-api-7.7.0+0.92.2-1.20.1.jar` 2757524 B） |
+| Quilted Fabric API 在 1.21+ 的可用性 | ⚪ 未实测——厂商只发到 MC 1.20.4（1.20.1 有 18 个版本，1.21.1/1.21.4/26.1/26.3 均为 0），UI 因此按可用性隐藏复选框而非报错 |
 | 多个加载器共存于同一游戏目录的库覆盖/冲突 | ⚪ 未实测 |
 | Forge / NeoForge 对 1.21.x 各小版本的具体处理器差异 | ⚪ 只实测了 1.21.1（NeoForge）与 1.20.1（Forge） |
 | 完全断网环境下的 Forge 安装 | ⚪ 未实测——`DOWNLOAD_MOJMAPS` 是独立子进程，会绕过下载层自行联网 |

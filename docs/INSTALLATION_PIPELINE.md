@@ -2,8 +2,8 @@
 
 > 这份文档回答什么问题：**一次「从选版本到装完」在 MCXZ 里到底经过哪几个阶段、每个阶段由哪个类负责、失败时停在哪一步、Forge / NeoForge 的 processor 具体要跑哪几个？**
 
-- 本文档事实截止时间：**2026-10-21**
-- 验证等级：**源码已逐行阅读**（`app.application` / `app.download` / `app.loader` / `app.runtime` / `app.filesystem`）；Forge / NeoForge 的 processor 细节来自研究阶段**真实调用的官方 installer 与字节码**，见 [`docs/research/forge-neoforge-install.md`](research/forge-neoforge-install.md)。**MCXZ 自身尚未完成任何一次端到端真实安装**（§11）。
+- 本文档事实截止时间：**2026-10-23**
+- 验证等级：**源码已逐行阅读**（`app.application` / `app.download` / `app.loader` / `app.runtime` / `app.filesystem`）；Forge / NeoForge 的 processor 细节来自研究阶段**真实调用的官方 installer 与字节码**，见 [`docs/research/forge-neoforge-install.md`](research/forge-neoforge-install.md)。**MCXZ 已对五种加载器各完成至少一次端到端真实安装**（§11）。
 - 事实来源：[`docs/ARCHITECTURE.md`](ARCHITECTURE.md) §4.1 六步流程、[`Installer.java`](../src/main/java/io/github/mcxz/app/application/Installer.java)、[`InstallPlanner.java`](../src/main/java/io/github/mcxz/app/application/InstallPlanner.java)、[`DownloadEngine.java`](../src/main/java/io/github/mcxz/app/download/DownloadEngine.java)、[`InstallVerifier.java`](../src/main/java/io/github/mcxz/app/application/InstallVerifier.java)、[`ProcessRunner.java`](../src/main/java/io/github/mcxz/app/runtime/ProcessRunner.java)
 
 ## 1. 六个阶段一览
@@ -277,12 +277,14 @@ processor 的工作目录是**游戏目录根**，不是 `versions/<id>/`。超�
 
 | 项 | 状态 |
 |---|---|
-| MCXZ 自身完成一次端到端真实安装（任一加载器） | ⚪ 未实测——仓库内**没有任何测试游戏目录或安装记录** |
-| Forge / NeoForge provider | ⚪ 未实现——`src/main/java/io/github/mcxz/app/loader/forge/` 目前只有 `InstallerProfile.java`（解析类），没有 `ForgeLoaderProvider`，也没有 `loader/neoforge/` |
+| MCXZ 自身完成一次端到端真实安装（任一加载器） | ✅ **五种加载器全部已实测**：Vanilla 1.20.1 / Fabric 0.20.1 / Quilt 0.20.0-beta.9 / Forge 47.4.28 / NeoForge 21.1.264；另加远古版 1.6.4（`Legacy assets: 1120 linked`）与两种 companion API。产物在 `D:\mcxz\.test-game*`，记录见 [`LOADER_SUPPORT_MATRIX.md`](LOADER_SUPPORT_MATRIX.md) §2 |
+| Forge / NeoForge provider | ✅ **已实现并实测**：`loader/forge/`（`ForgeLoaderProvider` 758 行、`InstallerProfile`、`InstallerProfileReader`、`ForgeVersionDiscovery`）与 `loader/neoforge/NeoForgeLoaderProvider`；109 → 现 8 个 loader suite 全绿 |
 | 26.3 的实际启动 | ⚪ 未实测——本机只有 JDK 21，26.3 需要 Java 25 |
 | 真断网下 `DOWNLOAD_MOJMAPS` 的行为 | ⚪ 未实测——已知它是独立 JVM，会绕开 installer 自己的 `OFFLINE_MODE` |
-| Windows 用 `javaw` 隐藏窗口跑 processor | ⚪ 未实测 |
+| Windows 用 `javaw` 隐藏窗口跑 processor | ⚪ 未实测——当前一律用 `java`，子进程控制台窗口不显示（`ProcessBuilder` 默认无窗口） |
 | 多个加载器共存同一目录时的库覆盖/冲突 | ⚪ 未实测 |
-| 1.14.4 spec 0 的 `path` 语义对落盘路径的影响 | ⚪ 未实测 |
-| Quilt 的 `resultingVersionId` 命名 | ✅ 已确认：`quilt-loader-<loader>-<mc>`（`QuiltLoaderProvider.java:76`） |
+| 1.14.4 spec 0 的 `path` 语义对落盘路径的影响 | ⚪ 未实测（`spec=0` 的 `install_profile` 形状已作为 fixture 覆盖测试） |
+| Quilt 的 `resultingVersionId` 命名 | ✅ 已确认：`quilt-loader-<loader>-<mc>`（`QuiltLoaderProvider`） |
 | `-DignoreList` 里的 `${version_name}` 该替换成什么 | **已确认**：必须是**原版版本号**（如 `1.20.1`），不是 profile id（如 `1.20.1-forge-47.4.0`），否则 `java.lang.module.ResolutionException` |
+| 中文 / 英文以外的日志与文案 | ✅ **已定**：日志行永远英文；界面按 `SourceMode` 旁的 `language` 设置切换（`auto` / `zh` / `en`），持久化在 `UserConfig` |
+| 加载器伴生 API（Fabric API / Quilted Fabric API） | ✅ 已实测落盘且 SHA-1 与厂商公布值一致；作为 `mods/` 下的普通文件，**不改 profile** |

@@ -70,14 +70,21 @@ runtime / logging 是被依赖的横切关注点，只依赖 domain 与 JDK
 | 包 | 职责 | 不该做的事 |
 |---|---|---|
 | `app.ui` | JavaFX 视图、ViewModel、UI 事件绑定、i18n 文案 | 发 HTTP、解析 MC JSON、执行安装器、算哈希 |
-| `app.application` | 用例编排、任务生命周期、进度聚合、DTO 转换 | 直接做 HTTP 请求或文件 I/O 细节 |
-| `app.domain` | 契约类型：`LoaderId`、`InstallPlan`、`DownloadTask`、`AppError` 等 | 依赖框架 |
-| `app.metadata` | 版本清单/版本 JSON 解析，规则（rules）求值，生成文件清单 | 下载、写目标目录 |
+| `app.application` | 用例编排、任务生命周期、进度聚合、DTO 转换、**组合根 `AppContext`** | 直接做 HTTP 请求或文件 I/O 细节 |
+| `app.domain` | 契约类型：`LoaderId`、`InstallPlan`、`DownloadTask`、`AppError`、`Note`、`SourceMode` | 依赖框架 |
+| `app.metadata` | 版本清单/版本 JSON 解析，规则（rules）求值，生成文件清单，Maven 坐标与 `maven-metadata.xml` | 下载、写目标目录 |
 | `app.source` | 官方源/BMCLAPI 的 URL 解析与映射、host/path 白名单、来源选择与回退 | 解析业务 JSON、写文件 |
 | `app.download` | 队列、并发限制、重试、取消、临时文件、哈希校验、进度事件 | 决定"下载什么"（由上层给任务） |
-| `app.filesystem` | 目标目录校验、冲突检测、原子提交、安装记录 | 网络访问 |
-| `app.runtime` | OS/架构识别、目标 Java 版本需求检查 | UI 展示逻辑 |
-| `app.logging` | 日志、诊断、脱敏 | 业务决策 |
+| `app.filesystem` | 目标目录校验、冲突检测、原子提交、安装记录、远古版资源物化 | 网络访问 |
+| `app.runtime` | OS/架构识别、目标 Java 版本需求检查、用户设置持久化 | UI 展示逻辑 |
+| `app.logging` | 日志、诊断、脱敏、文件 sink | 业务决策 |
+| `app.i18n` | 文案查表（`Messages`）与两套 bundle | 业务决策、拼装路径 |
+
+**跨层约定（M8 之后新增）：**
+
+- **文案不进领域类型**。`AppError` 携带的是 `messageKey + args`，不是已渲染的字符串；`Note` 同理。渲染发生在 UI 或日志边界（`describe()` / `describe(Locale)`），因此同一份错误对象在中文界面显示中文、在英文日志里显示英文。
+- **日志行永远是英文**，界面文案跟随用户语言。这是刻意的：日志要能被贴进 issue 让所有人读懂。
+- **组合根只有一个**：`AppContext` 手写装配，无反射无容器。镜像/源的知识全部留在 `app.source`，加载器只拿到按优先级排好的候选 URI 列表（`LoaderMetaSource`）。
 
 ## 4. 关键流程
 
@@ -137,15 +144,31 @@ PENDING → QUEUED → RUNNING → {SUCCEEDED | FAILED | CANCELLED}
 
 | 类型 | 说明 |
 |---|---|
-| `LoaderId` | `VANILLA` / `FABRIC` / `QUILT` / `FORGE` / `NEOFORGE` |
+| `LoaderId` | `VANILLA` / `FABRIC` / `QUILT` / `FORGE` / `NEOFORGE`，携带 `nameKey` 供 i18n 查表 |
 | `MinecraftVersion` | 版本 id、类型（release/snapshot/old_beta/old_alpha）、发布时间 |
-| `ManagedFile` | 目标相对路径、大小、哈希(sha1/sha256)、来源资源标识 |
-| `DownloadSource` | 来源标识、基础 URL、支持范围 |
+| `VersionCategory` | 界面选项卡的分类：`RELEASE` / `SNAPSHOT` / `OLD` / `APRIL_FOOLS` / `ALL`，`accepts(...)` 与 `classify(...)` 必须互相一致 |
+| `ManagedFile` | 目标相对路径、大小、哈希(sha1/sha256)、下载 URL；路径逐段拒绝 `.`/`..`/空段 |
+| `FileIntegrity` | `(size, sha1, sha256)`；`isVerifiable()` **只认 hash**，size 单独不算校验 |
+| `DownloadSource` | 来源标识、基础 URL、支持的 `ResourceKind`、priority、**是否镜像**（`isOfficial() == !mirror`） |
+| `SourceMode` | `AUTO` / `OFFICIAL_FIRST` / `MIRROR_FIRST` + `prefersMirrorMetadata()` |
 | `DownloadTask` | 一个 `ManagedFile` 的下载状态与进度 |
-| `InstallPlan` | 版本 id、加载器、目标目录、文件列表、加载器安装步骤 |
+| `InstallPlan` | 版本 id、加载器、目标目录、文件列表、步骤列表（`WriteTextStep` / `VerifyStep` / `ProcessorStep` / `MaterializeAssetsStep`） |
+| `LoaderOptions` | 用户对加载器的可选要求（当前只有 `includeApi`） |
+| `Note` | 可本地化的提示（`messageKey + args + detail`），取代裸 `String` warning |
 | `InstallResult` | 成功/失败、产物路径、验证结果、错误 |
 | `TaskState` | 任务状态枚举 |
-| `AppError` | 错误类型（见 `ERROR_HANDLING_AND_LOGGING.md`） |
+| `AppError` | 错误类型 + `messageKey + args + detail + cause`，见 `ERROR_HANDLING_AND_LOGGING.md` |
+
+`InstallPlan.InstallStep` 是 `sealed interface`，四种实现各有明确语义：
+
+| 步骤 | 作用 | 由谁产出 |
+|---|---|---|
+| `WriteTextStep` | 把计划期生成的文本（版本 JSON / profile JSON）写到目标路径 | `InstallPlanner`、各 `LoaderProvider` |
+| `VerifyStep` | 声明「这些文件必须已存在」 | `LoaderProvider` |
+| `ProcessorStep` | 起一个 JVM 子进程跑 Forge/NeoForge 的 processor jar | `ForgeLoaderProvider` / `NeoForgeLoaderProvider` |
+| `MaterializeAssetsStep` | 把远古版（`virtual` / `map_to_resources`）的资源对象物化到 `assets/virtual/<index>/` 或 `resources/` | `InstallPlanner` |
+
+**为什么「物化资源」是步骤而不是文件**：`VanillaFileCollector` 的契约是「要下载哪些文件」；物化是在**已下载**的对象上做的本地文件操作，放进去会让下载层出现「不需要下载却要占一行」的假条目。
 
 ## 6. 关键设计决策
 
@@ -162,6 +185,6 @@ PENDING → QUEUED → RUNNING → {SUCCEEDED | FAILED | CANCELLED}
 - 微软 OAuth 认证 → `app.auth`（新增）
 - 启动游戏 → `app.launch`（新增）
 - 整合包导入 → `app.modpack`（新增）
-- 多语言 → `app.ui.i18n` 资源束（已有占位约定）
+- 英语以外的语言 → 只需新增 `messages_<tag>.properties` 并在 `Messages.normalize` 里加一条映射；**i18n 框架本身已完成**（`app.i18n`，中英各 287 key）
 
 扩展时**不得**把新逻辑塞进现有 loader 或 download，按新包边界添加。

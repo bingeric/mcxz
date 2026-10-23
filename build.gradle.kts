@@ -97,7 +97,7 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
     // -P (project property, always forwarded) and -D (system property, forwarded when
     // the build JVM happens to carry it) so a caller can point one run at a scratch
     // directory without editing this file.
-    listOf("gameDir", "minecraftVersion", "loader", "loaderVersion").forEach { name ->
+    listOf("gameDir", "minecraftVersion", "loader", "loaderVersion", "includeApi").forEach { name ->
         val key = "mcxz.test.$name"
         val value = (findProperty(key) as String?) ?: System.getProperty(key)
         if (value != null) {
