@@ -13,7 +13,10 @@
 #   to this workflow.
 #
 # ARTEFACTS
-#   dist/mcxz.jar       single self-contained jar (runs anywhere with JDK 21)
+#   dist/mcxz.jar       self-contained fat jar built ON WINDOWS: it embeds the
+#                       Windows JavaFX natives (the classifier is chosen from the
+#                       build OS), so it runs on Windows with JDK 21. Linux/macOS
+#                       users must build from source on their own platform.
 #   dist/MCXZ.exe       native Windows launcher (embeds the jar, bundles no JRE)
 #   dist/SHA256SUMS.txt checksums of both, `<hash>  <file>` (sha256sum format)
 
@@ -55,7 +58,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       # Clean build first: the release must come from a fresh tree. `build` also
-      # re-runs the 412 unit tests, so a broken commit never produces a release.
+      # re-runs the 418 unit tests, so a broken commit never produces a release.
       - name: Build and test
         run: .\gradlew.bat --no-daemon --stacktrace clean build -x integrationTest
 

@@ -57,7 +57,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # `check` runs `test` (36 suites / 412 tests, fully offline, ~15 s) plus the
+      # `check` runs `test` (37 suites / 418 tests, fully offline, ~15 s) plus the
       # extra verification tasks, and it already excludes `integrationTest`.
       # `build` is not used here: the fat jar and the exe are release artefacts and
       # are exercised by release.yml, so `check` is the honest gate for a push.
