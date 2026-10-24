@@ -53,6 +53,7 @@
 .\gradlew.bat build        # 构建
 .\gradlew.bat test         # 运行测试（412 个单元测试，离线可跑）
 .\gradlew.bat run          # 启动 GUI
+.\gradlew.bat dist         # 产出单文件分发物（见下）
 .\gradlew.bat integrationTest  # 真实网络安装验证（耗时长，默认不随 build 运行）
 ```
 
@@ -61,10 +62,30 @@
 ./gradlew build
 ./gradlew test
 ./gradlew run
+./gradlew dist
 ./gradlew integrationTest
 ```
 
 详细环境搭建与排错见 [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md)。
+
+## 打包与分发
+
+```powershell
+.\gradlew.bat dist
+```
+
+产出到 `dist/`（已在 `.gitignore` 中）：
+
+| 文件 | 用途 |
+|---|---|
+| `dist/mcxz.jar` | **可执行 fat jar**，内含全部依赖与资源。任何平台的 JDK 21 上 `java -jar mcxz.jar` 即可启动 |
+| `dist/MCXZ.exe` | **Windows 单文件启动器**，已把 jar 内嵌。双击即用，不需要 Java 参数、也不需要旁边的 jar |
+
+`MCXZ.exe` 的细节：首次启动把内嵌 jar 解压到 `%LOCALAPPDATA%\MCXZ\app\<stamp>\`（写不进去时依次回退到
+`%TEMP%\MCXZ\app` 和 exe 同目录的 `MCXZ-data\`），之后复用；exe 旁边若放有 `mcxz.jar`，**磁盘上的那份优先**；
+exe 不含 Java 运行时，按 `<exe目录>\runtime\bin` → `%JAVA_HOME%\bin` → `PATH` 的顺序找 Java。
+**`MCXZ.exe` 仅适用于 Windows**；其他平台用 `mcxz.jar`。完整说明见
+[`docs/RELEASING.md`](docs/RELEASING.md) §3.0。
 
 ## 使用流程
 
@@ -122,7 +143,7 @@
 | [`docs/LAUNCHER_COMPATIBILITY.md`](docs/LAUNCHER_COMPATIBILITY.md)         | HMCL / PCL 兼容性实测矩阵   |
 | [`docs/ERROR_HANDLING_AND_LOGGING.md`](docs/ERROR_HANDLING_AND_LOGGING.md) | 错误码、可重试性、日志与隐私       |
 | [`docs/TESTING.md`](docs/TESTING.md)                                       | 测试策略与运行方法            |
-| [`docs/RELEASING.md`](docs/RELEASING.md)                                   | 版本号、打包、发布、回滚         |
+| [`docs/RELEASING.md`](docs/RELEASING.md)                                   | 版本号、打包（含 `dist` 单文件分发）、发布、回滚 |
 | [`docs/LICENSING.md`](docs/LICENSING.md)                                   | 许可证与合规规则             |
 | [`docs/THIRD_PARTY_CODE.md`](docs/THIRD_PARTY_CODE.md)                     | 外部代码来源追溯             |
 | [`docs/adr/`](docs/adr/)                                                   | 架构决策记录               |

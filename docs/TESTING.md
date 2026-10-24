@@ -232,7 +232,8 @@ $env:GRADLE_USER_HOME = 'D:\mcxz\.bootstrap\gradle-home'
 | 项 | 状态 |
 |---|---|
 | 是否存在 CI（如 GitHub Actions），以及是否只跑 `test` | 待确认（负责人：lead）——`DEVELOPMENT_SETUP.md` §8 写「CI 只跑 test」，但仓库里**没有**任何 CI 配置文件 |
-| GUI 是否提供 `javafxRun` 任务 | 待确认（负责人：lead）——实测 `gradlew tasks` **没有** `javafxRun`，只有 `run`；`DEVELOPMENT_SETUP.md` §5 与 `README.md` 快速开始都引用了它，属于文档超前 |
+| GUI 是否提供 `javafxRun` 任务 | ✅ 已定：没有该任务，GUI 用 `run`（`application` 插件提供）；`AGENTS.md` §4、`README.md` 与 `DEVELOPMENT_SETUP.md` §5 已全部更正，并在 §5 补了 `dist` 打包任务 |
+| 打包产物是否有测试覆盖 | ⚪ 部分：`dist` 的 jar 与 exe 只做过**人工冒烟**（见 [`RELEASING.md`](RELEASING.md) §3.0 的实测表），没有自动化测试——exe 是 C# 产物，`test` 任务不覆盖它 |
 | 集成测试的样本录制规范（是否统一放 `src/integrationTest/resources/`） | 待确认（负责人：lead） |
 | mock 库是否允许引入（当前方案是用 JDK 自带 `HttpServer`，不新增依赖） | 待确认（负责人：lead） |
 | `src/test/` 与 `src/integrationTest/` 尚无任务卡声明文件所有权 | 待确认（负责人：lead）——见 [`docs/agents/FILE_OWNERSHIP.md`](agents/FILE_OWNERSHIP.md) §6 |

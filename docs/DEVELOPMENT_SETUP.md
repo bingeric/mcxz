@@ -60,12 +60,14 @@ cd mcxz
 
 ```powershell
 .\gradlew.bat build       # 构建（含测试）
-.\gradlew.bat test        # 仅单元测试
+.\gradlew.bat test        # 仅单元测试（36 suite / 412 tests，离线可跑）
 .\gradlew.bat check       # 全部检查（test + 校验）
-.\gradlew.bat javafxRun   # 启动 GUI
+.\gradlew.bat run         # 启动 GUI
+.\gradlew.bat dist        # 产出 dist\mcxz.jar + dist\MCXZ.exe
 ```
 
-`javafxRun` 是由 `org.openjfx.javafxplugin` 提供的任务，参数见 `build.gradle.kts`。
+`run` 来自 `application` 插件；`dist` 是本仓库自定义的任务（见 `build.gradle.kts`），
+产物说明见 [`RELEASING.md`](RELEASING.md) §3.0。
 
 ## 6. IDE（可选）
 
@@ -74,7 +76,7 @@ cd mcxz
 1. `File → Open` 选择仓库根目录（含 `settings.gradle.kts`）
 2. 选择 "Open as Project"，使用 Gradle Wrapper
 3. Project SDK 设为 JDK 21
-4. 运行配置：使用 Gradle 任务 `javafxRun`
+4. 运行配置：使用 Gradle 任务 `run`
 
 ### VS Code
 

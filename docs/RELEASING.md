@@ -3,13 +3,14 @@
 > 这份文档回答什么问题：**MCXZ 的版本号怎么定、发一个版本之前必须逐项确认什么、三大平台各产出什么形态的安装包、GPL 要求的源码包怎么给？**
 
 - 版本号来源：[`build.gradle.kts`](../build.gradle.kts) 第 9 行 `version = "0.1.0-SNAPSHOT"`
-- 打包任务：`jpackageImage`（`build.gradle.kts` 第 103–120 行）
+- 分发任务：`dist`（打 `dist/mcxz.jar` + `dist/MCXZ.exe`，见 §3.0）
+- 打包任务：`jpackageImage`（备选路线，见 §3.1）
 - 许可证义务：[`docs/LICENSING.md`](LICENSING.md) §6
 - 组件声明：[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)
 
-**当前状态：尚未发布过任何版本。** git 仓库零 commit（实测 `git log` 报
-"your current branch 'main' does not have any commits yet"），所以下文全部是流程规范，
-不是历史记录。发布前请按 §2 逐项打勾，**打不了勾的项如实写「未完成」**。
+**当前状态：尚未发布过任何版本，但分发产物已经能构建并冒烟通过**（`dist` 的 jar 与 exe
+均实测启动 GUI，见 §3.0）。下文 §2 的检查清单仍是流程规范，不是历史记录；
+发布前请按 §2 逐项打勾，**打不了勾的项如实写「未完成」**。
 
 ## 1. 版本号策略
 
@@ -66,9 +67,10 @@
 ### 2.1 构建与测试（门禁）
 
 - [ ] `.\gradlew.bat clean check build` **全绿**
-      （实测注意：`check` 不含 `integrationTest`；`test` 当前是 `NO-SOURCE`，
-      报告时必须如实写「尚无测试用例」）
+      （实测注意：`check` 不含 `integrationTest`；`test` 当前是 **36 suite / 412 tests**，
+      全部离线可跑。报告时贴真实计数，不得只写「全绿」）
 - [ ] `.\gradlew.bat integrationTest` 手动跑过，结果记录（最长 45 分钟）
+- [ ] `.\gradlew.bat dist` 产出 `dist/mcxz.jar` 与 `dist/MCXZ.exe`，并按 §3.0 冒烟过
 - [ ] 编译器告警为零 —— 构建已开 `-Xlint:all -Werror`，任何告警都会直接失败
 - [ ] `.\gradlew.bat dependencies --configuration runtimeClasspath` 输出与
       `THIRD_PARTY_NOTICES.md` §1 逐条一致（**必须联网跑**；离线缓存里
@@ -78,7 +80,6 @@
 
 - [ ] `README.md` 的「当前支持状态」与真实情况一致（不得把「设计支持」写成「已支持」）
 - [ ] `docs/LOADER_SUPPORT_MATRIX.md`、`docs/LAUNCHER_COMPATIBILITY.md` 已更新
-      （这两个文件目前**尚不存在**，见 §10 待确认）
 - [ ] `docs/agents/WORK_BOARD.md` 中本次范围的任务均为 `Done` 且有真实验证记录
 - [ ] [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) 已更新：版本号、核对日期、
       新增/升级的依赖行、JDK 行
@@ -109,7 +110,49 @@
 
 ## 3. 打包
 
-### 3.1 当前可用的任务与已知缺陷
+### 3.0 快速分发：单 jar + 单 exe（`dist`）——**推荐给最终用户**
+
+一条命令产出两个文件到一个独立目录：
+
+```powershell
+.\gradlew.bat dist
+```
+
+产物（`D:\mcxz\dist\`，已在 `.gitignore` 里）：
+
+| 文件 | 大小（实测） | 说明 |
+|---|---|---|
+| `dist/mcxz.jar` | 11 931 538 B | **可执行 fat jar**，内含 MCXZ 全部类 + Jackson + JavaFX（win 分类器）+ `messages*.properties` + `mcxz.css`；`java -jar mcxz.jar` 直接启动 GUI |
+| `dist/MCXZ.exe` | 11 942 400 B | 原生 Windows 启动器，**已把 `mcxz.jar` 作为资源内嵌**，单文件即可运行 |
+
+`dist` 依赖两个子任务：`fatJar`（打 fat jar）与 `windowsLauncher`（用 .NET Framework 自带的
+`csc.exe` 编译 C# 启动器，源码在 [`packaging/windows/McxzLauncher.cs`](../packaging/windows/McxzLauncher.cs)）。
+非 Windows 上 `windowsLauncher` 与 `MCXZ.exe` 会被跳过并打印说明，只产出 `mcxz.jar`。
+
+**设计取舍（写下来是为了让后来者不必重新推一遍）**
+
+- **exe 内嵌 jar，而不是让用户并排放两个文件。** 首次启动时把内嵌 jar 解压到一个缓存目录再复用：
+  `<stamp> = 资源字节数 + exe 的最后写入时间`，换 exe 必然得到新目录，**绝不复用写了一半的 jar**。
+- **缓存目录有三级回退**：①`%LOCALAPPDATA%\MCXZ\app` ②`%TEMP%\MCXZ\app` ③`<exe 所在目录>\MCXZ-data`。
+  理由：首选位置是用户配置目录，但受锁的机器存在，**启动失败前必须试过所有可行位置**。
+- **exe 旁边若已有 `mcxz.jar`，磁盘上的那份优先于内嵌的。** 这样换重建的 jar 不必重编 exe。
+- **exe 不含 Java 运行时。** 把 jlink 运行时压进 exe 会让体积翻数倍，而且覆盖不了游戏本身需要的 JVM。
+  Java 查找顺序：①`<exe 目录>\runtime\bin` ②`%JAVA_HOME%\bin` ③`PATH` 各目录。
+  找不到时弹对话框给出**具体到路径**的说明（无声失败是最差答案）。
+- **退出码非 0 才弹错误框**，正常关窗静默退出。
+
+**实测验证（2026-10-24，本机）**
+
+| 场景 | 结果 |
+|---|---|
+| `java -jar dist/mcxz.jar` | ✅ GUI 起来（`MainWindowTitle = MCXZ — Minecraft 安装器`） |
+| 只有 `MCXZ.exe` 的目录里运行 | ✅ 回退到 `%TEMP%\MCXZ\app\11931538-<ticks>\mcxz.jar` 并拉起 GUI |
+| exe 旁边放一个**故意损坏**的 `mcxz.jar` | ✅ 退出码 1、无 GUI → 证明磁盘 jar 优先级生效 |
+
+**已知限制**：`MCXZ.exe` **只适用于 Windows**（用 `csc.exe` 编译的原生启动器）。Linux/macOS 用户
+目前只能用 `java -jar mcxz.jar`，需要自备 JDK 21。要交叉平台单文件安装包，仍需 §3.2 的 jpackage 路线。
+
+### 3.1 jpackage 路线（仍未验证）
 
 | 任务 | 作用 | 实测状态（2026-10-23） |
 |---|---|---|
@@ -160,7 +203,7 @@
 
 | 平台 | 构建机要求 | app-image 后处理 | 最终产物 | 优先级 |
 |---|---|---|---|---|
-| **Windows** | Windows + JDK 21（含 `jpackage`） | `app-image` → 用 `jpackage --type exe`（WiX 3.x）或 `--type msi` | `MCXZ-<ver>-windows-x64.exe` / `.msi` | 首发目标 |
+| **Windows** | Windows + JDK 21（含 `jpackage`） | `app-image` → 用 `jpackage --type exe`（WiX 3.x）或 `--type msi` | `MCXZ-<ver>-windows-x64.exe` / `.msi` | 首发目标；**已有 `dist` 单文件方案可先用**（§3.0） |
 | **Linux** | 对应发行版 + `fakeroot` + `dpkg-deb`（deb）/ `rpm-build`（rpm） | `jpackage --type deb` / `--type rpm` | `mcxz_<ver>_amd64.deb` / `mcxz-<ver>-1.x86_64.rpm` | 首发目标（较易） |
 | **macOS** | macOS + Xcode CLT（含 `codesign`） | `jpackage --type dmg`；分发前需签名与公证 | `MCXZ-<ver>.dmg` | 首版可先只发 `app-image` zip |
 
@@ -168,7 +211,7 @@
 
 | 平台 | 构建 | 测试 | GUI 启动 | 打包 |
 |---|---|---|---|---|
-| Windows | ✅ 已验证 | ⚠️ 无测试用例 | ✅ 已验证 | ❌ 未验证（`jpackageImage` 失败，§3.1） |
+| Windows | ✅ 已验证 | ✅ 36 suite / 412 tests | ✅ 已验证 | ✅ `dist`（fat jar + exe）已验证；⚪ jpackage 未验证（§3.1） |
 | Linux | ⬜ 未验证 | ⬜ 未验证 | ⬜ 未验证 | ⬜ 未验证 |
 | macOS | ⬜ 未验证 | ⬜ 未验证 | ⬜ 未验证 | ⬜ 未验证 |
 
@@ -180,14 +223,12 @@
 # 1. 干净构建
 .\gradlew.bat clean check build
 
-# 2. 生成可分发的目录形态
-.\gradlew.bat installDist
+# 2. 生成可分发的单文件产物（推荐路径，已验证）
+.\gradlew.bat dist
+#    → dist\mcxz.jar（跨平台，需 JDK 21）
+#    → dist\MCXZ.exe（Windows 单文件，内嵌 jar）
 
-# 3. 生成自带 JRE 的 app-image（修复 §3.1 后可用）
-.\gradlew.bat jpackageImage
-
-# 4. 人工冒烟：直接运行 app-image 里的可执行文件
-#    build\jpackage\MCXZ\MCXZ.exe
+# 3. 人工冒烟：把 dist\MCXZ.exe 单独拷到空目录跑起来
 ```
 
 ## 4. 产物命名规范
@@ -372,12 +413,13 @@ Minecraft 是 Mojang Studios 的商标。本项目为独立第三方工具，与
 
 | 项 | 状态 |
 |---|---|
-| `jpackageImage` 的 `--main-jar` 路径缺陷修复（属 `build.gradle.kts`） | 待确认（负责人：lead）——已实测失败，修法见 §3.1 |
+| `jpackageImage` 的 `--main-jar` 路径缺陷 | ✅ 已修好（不再报「找不到主 JAR」）；当前阻塞是**沙箱权限**，见 §3.1 |
+| 单文件分发形态 | ✅ 已定并实测：`gradlew dist` 产出 `mcxz.jar` + `MCXZ.exe`（exe 内嵌 jar），见 §3.0 |
+| `MCXZ.exe` 的 Linux / macOS 对应物 | ⚪ 未做（当前只有 Windows 原生启动器；其他平台暂用 `java -jar`） |
+| exe 是否需要代码签名（SmartScreen 可能拦截未签名 exe） | 待确认（负责人：lead） |
 | 预发布版本（`-rc.N`）是否要体现在产物文件名里 | 待确认（负责人：lead） |
 | Windows 安装包用 `exe`（WiX）还是 `msi`，以及是否需要代码签名证书 | 待确认（负责人：lead） |
 | macOS 是否具备签名与公证条件（Apple Developer 账号） | 待确认（负责人：lead） |
 | Linux 首发目标发行版（deb 优先还是 rpm 优先） | 待确认（负责人：lead） |
 | 发布渠道（GitHub Releases？是否有其他镜像） | 待确认（负责人：lead） |
-| `docs/LOADER_SUPPORT_MATRIX.md` 与 `docs/LAUNCHER_COMPATIBILITY.md` 尚不存在，而 `README.md` 与本文都引用它们 | 待确认（负责人：lead） |
 | 项目版权持有人与年份（`LICENSE` 无版权行，影响 §5 与 GPL §5(a)） | 待确认（负责人：lead） |
-| `docs/adr/0004-source-mirror-strategy.md` 被 `docs/ARCHITECTURE.md:156` 引用但不存在 | 待确认（负责人：lead） |

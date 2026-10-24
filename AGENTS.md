@@ -65,7 +65,8 @@ Fabric / Quilt / Forge / NeoForge 安装到**用户指定的游戏目录**，让
 .\gradlew.bat test        # 单元测试
 .\gradlew.bat check       # 全部检查
 .\gradlew.bat build       # 构建
-.\gradlew.bat javafxRun   # 启动 GUI（若已配置该任务）
+.\gradlew.bat run         # 启动 GUI
+.\gradlew.bat dist        # 产出 dist\mcxz.jar + dist\MCXZ.exe
 
 # Linux / macOS
 ./gradlew test

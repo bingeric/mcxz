@@ -1,4 +1,11 @@
 import java.time.Duration
+import javax.inject.Inject
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
 
 plugins {
     application
@@ -109,6 +116,140 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
     outputs.upToDateWhen { false }
+}
+
+// ---------------------------------------------------------------------------
+// Distribution: one self-contained jar plus one native Windows launcher, both
+// written to dist/ by `gradlew dist`.
+//
+// The jar is a "fat" jar: our classes, our resources (message bundles, CSS) and
+// every runtime dependency -- including the OS-specific JavaFX artefacts -- are
+// merged into a single archive. That works because JavaFX is on the plain
+// classpath here (see the dependency block above), so no module path is needed;
+// this is exactly why McxzLauncher is a separate class that does not extend
+// Application.
+//
+// The exe is compiled from packaging/windows/McxzLauncher.cs with the C#
+// compiler that ships with .NET Framework. It contains no Java runtime; see the
+// comment at the top of that file and docs/RELEASING.md.
+// ---------------------------------------------------------------------------
+// Output goes to <repo>/dist, which .gitignore already excludes. A folder at the
+// repository root (rather than under build/) makes the artefacts easy to find and
+// easy to hand to someone: copy dist/ anywhere and it keeps working.
+val distDir = layout.projectDirectory.dir("dist")
+
+val fatJar = tasks.register<Jar>("fatJar") {
+    description = "Builds a single self-contained jar with all runtime dependencies."
+    group = "distribution"
+    archiveFileName.set("mcxz.jar")
+    destinationDirectory.set(distDir)
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    manifest {
+        attributes(
+            "Main-Class" to "io.github.mcxz.app.ui.McxzLauncher",
+            "Implementation-Title" to "MCXZ",
+            "Implementation-Version" to project.version.toString(),
+        )
+    }
+
+    from(sourceSets.main.get().output)
+
+    dependsOn(configurations.runtimeClasspath)
+    from({
+        configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) }
+    }) {
+        // Signatures would break the merged archive, and a stale module descriptor
+        // from a dependency must never describe the merged jar.
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/MANIFEST.MF")
+        exclude("module-info.class")
+        exclude("META-INF/versions/*/module-info.class")
+    }
+}
+
+/** Locates the in-box C# compiler so `dist` does not need a Visual Studio install. */
+fun findCSharpCompiler(): File? {
+    val windows = System.getenv("WINDIR") ?: "C:\\Windows"
+    val candidates = listOf(
+        "$windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe",
+        "$windows\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe",
+    )
+    return candidates.map(::File).firstOrNull { it.isFile }
+}
+
+/** Compiles MCXZ.exe from packaging/windows/McxzLauncher.cs with the in-box C# compiler. */
+abstract class CompileWindowsLauncher : DefaultTask() {
+    @get:InputFile
+    abstract val source: RegularFileProperty
+
+    /** Embedded into MCXZ.exe as a managed resource so the exe also works alone. */
+    @get:InputFile
+    abstract val jar: RegularFileProperty
+
+    @get:OutputFile
+    abstract val output: RegularFileProperty
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun compile() {
+        val windows = System.getenv("WINDIR") ?: "C:\\Windows"
+        val compiler = listOf(
+            "$windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe",
+            "$windows\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe",
+        ).map(::File).firstOrNull { it.isFile }
+            ?: throw GradleException(
+                "No C# compiler found. MCXZ.exe is built with the compiler bundled in " +
+                    "the .NET Framework (csc.exe); install it, or build the jar only with `gradlew fatJar`.",
+            )
+        val target = output.get().asFile
+        target.parentFile.mkdirs()
+        val result = execOperations.exec {
+            commandLine(
+                compiler.absolutePath,
+                "/nologo",
+                "/target:winexe",
+                "/platform:anycpu",
+                "/optimize+",
+                "/reference:System.dll",
+                "/reference:System.Windows.Forms.dll",
+                // "mcxz.jar" is both the resource name the launcher looks for and the
+                // name it extracts to, so the two cannot drift apart.
+                "/resource:${jar.get().asFile.absolutePath},mcxz.jar",
+                "/out:${target.absolutePath}",
+                source.get().asFile.absolutePath,
+            )
+        }
+        if (result.exitValue != 0) {
+            throw GradleException("Compiling MCXZ.exe failed with exit code ${result.exitValue}")
+        }
+    }
+}
+
+val windowsLauncher = tasks.register<CompileWindowsLauncher>("windowsLauncher") {
+    description = "Compiles MCXZ.exe, the native Windows launcher, with the application jar embedded."
+    group = "distribution"
+    dependsOn(fatJar)
+    source.set(layout.projectDirectory.file("packaging/windows/McxzLauncher.cs"))
+    jar.set(layout.projectDirectory.file("dist/mcxz.jar"))
+    output.set(layout.projectDirectory.file("dist/MCXZ.exe"))
+}
+
+tasks.register("dist") {
+    description = "Builds dist/mcxz.jar (single self-contained jar) and dist/MCXZ.exe (native launcher)."
+    group = "distribution"
+    dependsOn(fatJar)
+    if (System.getProperty("os.name").lowercase().contains("win")) {
+        dependsOn(windowsLauncher)
+    } else {
+        doLast {
+            logger.lifecycle(
+                "Skipped MCXZ.exe: the native launcher is Windows-only. " +
+                    "Run the jar with: java -jar dist/mcxz.jar",
+            )
+        }
+    }
 }
 
 tasks.register("jpackageImage", Exec::class) {

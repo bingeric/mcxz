@@ -9,7 +9,7 @@
 
 ## 当前里程碑
 
-**M7–M12 全部完成**（最近提交 `10bfec2`）
+**M7–M13 全部完成**（最近提交 `04ceaa4`；M13 的改动尚未提交）
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
@@ -26,6 +26,7 @@
 | M10 | 版本选项卡 + 远古版资源物化 | Done |
 | M11 | Fabric / Quilt 可选伴生 API + 元数据源排序修复 | Done |
 | M12 | 文档同步与全量真机回归 | Done |
+| M13 | 单文件分发：`dist` 任务（`mcxz.jar` + 内嵌 jar 的 `MCXZ.exe`） | Done（jar 与 exe 均已冒烟启动 GUI；exe 仅 Windows） |
 
 ## 任务表
 
@@ -52,6 +53,7 @@
 | T-019 | 版本选项卡 + 远古版资源物化 | lead | Done | `metadata/AprilFools.java`、`domain/VersionCategory.java`、`filesystem/LegacyAssets.java`、`InstallPlan.MaterializeAssetsStep` | T-018 | 五选项卡计数自洽；1.6.4 真机安装落 1120 个虚拟资源 ✅ |
 | T-020 | Fabric / Quilt 可选伴生 API | lead | Done | `loader/CompanionApi.java`、`loader/LoaderOptions.java`、`metadata/MavenMetadata.java`、各 provider | T-019 | 两个 API 真实落盘且 SHA-1 与厂商一致；UI 按可用性显示复选框 ✅ |
 | T-021 | 文档同步与本轮回归 | lead | Done | `docs/**`、`README.md` | T-015..T-020 | 六次真实安装 + 412 测试 + 双语截图全部记录进文档 |
+| T-022 | 单文件分发（`dist`） | lead | Done | `build.gradle.kts`、`packaging/windows/**`、`docs/RELEASING.md` | T-021 | `gradlew dist` 产出 `dist/mcxz.jar`（11 931 538 B）与 `dist/MCXZ.exe`（11 942 400 B，内嵌 jar）；两者均已冒烟启动 GUI ✅ |
 
 ## 契约变更请求
 
@@ -63,16 +65,18 @@
 - `docs-writer`：交付 14 份文档（THIRD_PARTY_NOTICES、LICENSING、THIRD_PARTY_CODE、TESTING、RELEASING、ERROR_HANDLING_AND_LOGGING、INSTALLATION_PIPELINE、LAUNCHER_COMPATIBILITY、LOADER_SUPPORT_MATRIX、SOURCES_AND_MIRRORS、adr/0004、agents 模板三件）。
 - `test-writer`：交付 download/filesystem 两包共 53 个测试，并发现两个真实缺陷（镜像优先级排序、worker 异常导致文件从 BatchResult 消失）。
 
-## 质量门禁实况（2026-10-23）
+## 质量门禁实况（2026-10-24）
 
 | 命令 | 结果 |
 |---|---|
-| `.\gradlew.bat test` | ✅ BUILD SUCCESSFUL，**36 suites / 412 tests / 0 failures / 0 errors** |
+| `.\gradlew.bat test` | ✅ BUILD SUCCESSFUL，**36 suites / 412 tests / 0 failures / 0 errors**（本轮 `--rerun-tasks` 真实重跑，非缓存命中） |
 | `.\gradlew.bat check` | ✅ BUILD SUCCESSFUL |
-| `.\gradlew.bat build -x integrationTest` | ✅ BUILD SUCCESSFUL |
+| `.\gradlew.bat clean check build` | ✅ BUILD SUCCESSFUL |
+| `.\gradlew.bat dist` | ✅ BUILD SUCCESSFUL，`dist/mcxz.jar` + `dist/MCXZ.exe` |
 | `.\gradlew.bat integrationTest` | ✅ 六次真实安装全部 PASSED（vanilla 1.20.1 / fabric+API / quilt+API / forge 1.20.1 / neoforge 1.21.1 / 远古版 1.6.4） |
 | `jpackageImage` | ⚪ **未运行**——沙箱内 jpackage 对任何目录报「目标目录不可写」 |
 | GUI 双语截图 | ✅ `scene.snapshot` 各 960×680，中英两套均已核对 |
+| exe 冒烟 | ✅ 单文件 `MCXZ.exe` 回退到 `%TEMP%\MCXZ\app\` 解压 jar 并拉起 GUI；exe 旁边放损坏 jar 时按磁盘 jar 优先而失败退出（设计如此） |
 
 ## M7–M11 详情（2026-10-23 完成）
 
@@ -84,3 +88,4 @@
 | M10 | `metadata/AprilFools`、`domain/VersionCategory`、`filesystem/LegacyAssets`、`InstallPlan.MaterializeAssetsStep` | 五个选项卡在 386px 列宽下被 `HBox` 静默截断 |
 | M11 | `loader/CompanionApi`、`LoaderOptions`、`metadata/MavenMetadata`、`FABRIC_MAVEN`/`QUILT_MAVEN` | `mavenSource` 写死 `LOADER_INSTALLER` 导致 Quilt API 无源；`orderedSources` 不看 `SourceMode` 导致 AUTO 先撞挂死主机（61.6s → 2.3s） |
 | M12 | 六份文档同步、README、本看板 | — |
+| M13 | `build.gradle.kts` 的 `fatJar`/`windowsLauncher`/`dist`、`packaging/windows/McxzLauncher.cs` | 沙箱禁写 `%LOCALAPPDATA%` 暴露「单文件 exe 无回退路径」，加三级缓存目录回退后才真正可用 |
