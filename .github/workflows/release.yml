@@ -1,0 +1,114 @@
+# Release — builds dist/mcxz.jar + dist/MCXZ.exe and publishes a GitHub Release.
+#
+# Trigger: push a tag matching `v*` (e.g. `git tag v0.1.0 && git push origin v0.1.0`),
+# or run this workflow manually to exercise the pipeline (see the tag fallback below).
+#
+# WHY `integrationTest` IS NOT RUN HERE
+#   The `integrationTest` task performs REAL Minecraft downloads (hundreds of MB,
+#   up to ~1 GB per case, 2-11 minutes each) against Mojang/Fabric/Forge/NeoForge/
+#   BMCLAPI, with a 45 minute timeout, and it is excluded from `check`/`build` in
+#   build.gradle.kts on purpose. A release must be reproducible and must not depend
+#   on third-party endpoints being up: run `gradlew integrationTest` manually and
+#   record the result in the release checklist (docs/RELEASING.md). Do not add it
+#   to this workflow.
+#
+# ARTEFACTS
+#   dist/mcxz.jar       single self-contained jar (runs anywhere with JDK 21)
+#   dist/MCXZ.exe       native Windows launcher (embeds the jar, bundles no JRE)
+#   dist/SHA256SUMS.txt checksums of both, `<hash>  <file>` (sha256sum format)
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# `contents: write` is required to create the release and its tag.
+permissions:
+  contents: write
+
+# Never cancel an in-flight release: a half-uploaded release is worse than a
+# slightly queued one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish (JDK 21, Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Clean build first: the release must come from a fresh tree. `build` also
+      # re-runs the 412 unit tests, so a broken commit never produces a release.
+      - name: Build and test
+        run: .\gradlew.bat --no-daemon --stacktrace clean build -x integrationTest
+
+      # Produces dist/mcxz.jar and dist/MCXZ.exe. The exe is compiled with the C#
+      # compiler bundled in .NET Framework, which is present on windows-latest.
+      - name: Build distribution
+        run: .\gradlew.bat --no-daemon --stacktrace dist
+
+      # `<hash>  <file>` with two spaces is the format `sha256sum -c` understands,
+      # so the checksum file is usable on every platform. Written with LF endings
+      # for the same reason.
+      - name: Write SHA-256 checksums
+        shell: pwsh
+        run: |
+          $files = @('dist/mcxz.jar', 'dist/MCXZ.exe')
+          $lines = foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Expected artefact is missing, refusing to write checksums: $file"
+            }
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            '{0}  {1}' -f $hash, (Split-Path -Leaf $file)
+          }
+          $checksums = ($lines -join "`n") + "`n"
+          Set-Content -LiteralPath 'dist/SHA256SUMS.txt' -Value $checksums -NoNewline -Encoding ascii
+          Get-Content -LiteralPath 'dist/SHA256SUMS.txt'
+
+      # Uploaded on every run, including manual runs and failed releases, so the
+      # binaries are always retrievable from the Actions run page.
+      - name: Upload distribution artefacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcxz-dist
+          path: dist/
+          if-no-files-found: warn
+          retention-days: 14
+
+      # On a tag push the release is named after the tag. On a manual run there is
+      # no tag at all (and softprops/action-gh-release@v2 refuses to run without
+      # one), so fall back to a synthetic `v0.0.0-build.<run_number>` tag and mark
+      # it as a prerelease: manual runs must exercise the pipeline, not ship.
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'push' && github.ref_name || format('v0.0.0-build.{0}', github.run_number) }}
+          name: ${{ github.event_name == 'push' && github.ref_name || format('MCXZ build {0}', github.run_number) }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ github.event_name == 'workflow_dispatch' }}
+          # Fail loudly if an artefact is missing instead of publishing a release
+          # that silently lacks one of the two binaries.
+          fail_on_unmatched_files: true
+          files: |
+            dist/mcxz.jar
+            dist/MCXZ.exe
+            dist/SHA256SUMS.txt

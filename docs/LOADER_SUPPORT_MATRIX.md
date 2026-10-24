@@ -29,7 +29,7 @@
 
 补充说明：
 
-- 「实现完成」的判据是**代码存在且单元测试通过**。当前 `src/test/java` 下共 **36 个测试类 / 412 个测试**，其中 `app.loader.*` 有 8 个 suite（`BinaryFetcherTest`、`CompanionApiTest`、`ForgeLoaderProviderTest`、`ForgeProcessorStepsTest`、`ForgeVersionDiscoveryTest`、`InstallerProfileTest`、`NeoForgeLoaderProviderTest`，以及 `loader/fabric/` 与 `loader/quilt/` 下各一个 provider 测试）。
+- 「实现完成」的判据是**代码存在且单元测试通过**。当前 `src/test/java` 下共 **37 个测试类 / 418 个测试**，其中 `app.loader.*` 有 8 个 suite（`BinaryFetcherTest`、`CompanionApiTest`、`ForgeLoaderProviderTest`、`ForgeProcessorStepsTest`、`ForgeVersionDiscoveryTest`、`InstallerProfileTest`、`NeoForgeLoaderProviderTest`，以及 `loader/fabric/` 与 `loader/quilt/` 下各一个 provider 测试）。
 - 「真实安装验证」一列**5/5 全部通过**，均为在独立空目录中跑完整安装（下载 → 校验 → processor → 验证 → 落盘），产物 `versions/<id>/<id>.json` 的 `id` 与目录名一致。
 - 「启动器兼容验证」一列**已由用户在 HMCL 与 PCL 中实测通过**（2026-10-22 用户口头确认「可以正常在 hmcl 和 pcl 打开」）。**逐启动器 × 逐版本的完整矩阵仍未逐格核对**，见 [`docs/LAUNCHER_COMPATIBILITY.md`](LAUNCHER_COMPATIBILITY.md)。
 - 各次安装耗时差异极大（Fabric 约 17 分钟、Quilt 9.6 分钟、Forge 14.3 分钟），主要取决于镜像抖动与重试，不是固定成本。

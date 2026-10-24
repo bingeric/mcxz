@@ -60,7 +60,7 @@ cd mcxz
 
 ```powershell
 .\gradlew.bat build       # 构建（含测试）
-.\gradlew.bat test        # 仅单元测试（36 suite / 412 tests，离线可跑）
+.\gradlew.bat test        # 仅单元测试（37 suite / 418 tests，离线可跑）
 .\gradlew.bat check       # 全部检查（test + 校验）
 .\gradlew.bat run         # 启动 GUI
 .\gradlew.bat dist        # 产出 dist\mcxz.jar + dist\MCXZ.exe

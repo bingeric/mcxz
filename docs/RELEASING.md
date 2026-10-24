@@ -67,7 +67,7 @@
 ### 2.1 构建与测试（门禁）
 
 - [ ] `.\gradlew.bat clean check build` **全绿**
-      （实测注意：`check` 不含 `integrationTest`；`test` 当前是 **36 suite / 412 tests**，
+      （实测注意：`check` 不含 `integrationTest`；`test` 当前是 **37 suite / 418 tests**，
       全部离线可跑。报告时贴真实计数，不得只写「全绿」）
 - [ ] `.\gradlew.bat integrationTest` 手动跑过，结果记录（最长 45 分钟）
 - [ ] `.\gradlew.bat dist` 产出 `dist/mcxz.jar` 与 `dist/MCXZ.exe`，并按 §3.0 冒烟过
@@ -108,6 +108,38 @@
 - [ ] Release 页同时上传：二进制、`-src.zip`、`SHA256SUMS.txt`
 - [ ] 发布说明按 §9 模板填写，已知问题逐条列出
 
+#### 自动化路线（已配置，未在真实 GitHub 上跑过）
+
+`.github/workflows/release.yml` 已经写好并在本地校验过（YAML 解析、结构断言、`${{ }}` 配平、
+内嵌 PowerShell 实际执行过），但**从未在 GitHub 上运行**——本机无网络，触发条件、
+`actions/*` 与 `softprops/action-gh-release@v2` 的真实行为都未验证。
+
+它会做的事：
+
+1. `push` 一个 `v*` tag（或手动 `workflow_dispatch`）触发。
+2. `windows-latest` + Temurin JDK 21 + `gradle/actions/setup-gradle@v4`。
+3. `.\gradlew.bat --no-daemon --stacktrace clean build -x integrationTest` —— **`build` 会重跑全部单元测试**，所以坏 commit 出不了发布。
+4. `.\gradlew.bat --no-daemon --stacktrace dist` —— 产出 `dist/mcxz.jar` + `dist/MCXZ.exe`。
+5. 写 `dist/SHA256SUMS.txt`（`<hash>␠␠<文件>`，LF，`sha256sum -c` 可直接用；缺任一产物就抛错而不是写半份校验和）。
+6. 上传 `dist/` 为 Actions artifact（`if: always()`，保留 14 天）。
+7. `softprops/action-gh-release@v2` 发 Release，附件即 §3.0 的三个文件。
+
+**手动运行是安全的**：没有 tag 时会合成 `v0.0.0-build.<run_number>` 并标记为 prerelease，
+所以手动跑只验证流水线，不会冒充正式版本。
+
+**必须人工做的部分**（自动化不覆盖）：
+
+- `-src.zip` 源码包（GPL-3.0 §6 义务，见 §6）**不由 workflow 生成**，需人工附上。
+- `integrationTest` 真实安装验证**不在 CI 里**（需要数百 MB 下载与十分钟级耗时，且依赖第三方端点），
+  发布前手动跑并在检查清单里记录结果。
+- 发布说明正文（§9 模板）由 `generate_release_notes: true` 起草，**必须人工复核**：
+  它按 PR/commit 生成，不会替你写「已知问题」与「未验证的部分」。
+- tag 推上去之前先确认版本号已按 §1 改好。
+
+**CI（非发布）**：`.github/workflows/ci.yml` 在 `main` 的 push 与 PR 上跑
+`.\gradlew.bat --no-daemon --stacktrace check`，并总是上传测试报告。它同样不跑 `integrationTest`，
+理由见该文件头部注释。
+
 ## 3. 打包
 
 ### 3.0 快速分发：单 jar + 单 exe（`dist`）——**推荐给最终用户**
@@ -122,8 +154,10 @@
 
 | 文件 | 大小（实测） | 说明 |
 |---|---|---|
-| `dist/mcxz.jar` | 11 931 538 B | **可执行 fat jar**，内含 MCXZ 全部类 + Jackson + JavaFX（win 分类器）+ `messages*.properties` + `mcxz.css`；`java -jar mcxz.jar` 直接启动 GUI |
-| `dist/MCXZ.exe` | 11 942 400 B | 原生 Windows 启动器，**已把 `mcxz.jar` 作为资源内嵌**，单文件即可运行 |
+| `dist/mcxz.jar` | ≈11.9 MB（实测 11 934 574 B） | **可执行 fat jar**，内含 MCXZ 全部类 + Jackson + JavaFX（win 分类器）+ `messages*.properties` + `mcxz.css`；`java -jar mcxz.jar` 直接启动 GUI |
+| `dist/MCXZ.exe` | ≈11.9 MB（实测 11 944 960 B） | 原生 Windows 启动器，**已把 `mcxz.jar` 作为资源内嵌**，单文件即可运行 |
+
+> 字节数每次构建会差几十字节：fat jar 里的 `META-INF/MANIFEST.MF` 与条目时间戳不同。上表是某次实测值，判断产物是否正常请用「> 11 MB 且 `java -jar` 能起 GUI」而不是逐字节比对。
 
 `dist` 依赖两个子任务：`fatJar`（打 fat jar）与 `windowsLauncher`（用 .NET Framework 自带的
 `csc.exe` 编译 C# 启动器，源码在 [`packaging/windows/McxzLauncher.cs`](../packaging/windows/McxzLauncher.cs)）。
@@ -146,7 +180,7 @@
 | 场景 | 结果 |
 |---|---|
 | `java -jar dist/mcxz.jar` | ✅ GUI 起来（`MainWindowTitle = MCXZ — Minecraft 安装器`） |
-| 只有 `MCXZ.exe` 的目录里运行 | ✅ 回退到 `%TEMP%\MCXZ\app\11931538-<ticks>\mcxz.jar` 并拉起 GUI |
+| 只有 `MCXZ.exe` 的目录里运行 | ✅ 回退到 `%TEMP%\MCXZ\app\<jar-bytes>-<ticks>\mcxz.jar` 并拉起 GUI |
 | exe 旁边放一个**故意损坏**的 `mcxz.jar` | ✅ 退出码 1、无 GUI → 证明磁盘 jar 优先级生效 |
 
 **已知限制**：`MCXZ.exe` **只适用于 Windows**（用 `csc.exe` 编译的原生启动器）。Linux/macOS 用户
@@ -175,7 +209,7 @@
 ```
 错误: 目标目录 D:\mcxz\build\jpackage 不可写
 错误: 目标目录 D:\mcxz\.bootstrap\jpkg-root\out 不可写
-错误: 目标目录 C:\Users\eric\AppData\Local\Temp\dsh-.../mcxz-jpkg 不可写
+错误: 目标目录 <java.io.tmpdir>/dsh-.../mcxz-jpkg 不可写
 ```
 
 而同一进程里 PowerShell 与普通 JVM **都能正常写入这些目录**（实测 `New-Item` / `Files.writeString`
@@ -211,7 +245,7 @@
 
 | 平台 | 构建 | 测试 | GUI 启动 | 打包 |
 |---|---|---|---|---|
-| Windows | ✅ 已验证 | ✅ 36 suite / 412 tests | ✅ 已验证 | ✅ `dist`（fat jar + exe）已验证；⚪ jpackage 未验证（§3.1） |
+| Windows | ✅ 已验证 | ✅ 37 suite / 418 tests | ✅ 已验证 | ✅ `dist`（fat jar + exe）已验证；⚪ jpackage 未验证（§3.1） |
 | Linux | ⬜ 未验证 | ⬜ 未验证 | ⬜ 未验证 | ⬜ 未验证 |
 | macOS | ⬜ 未验证 | ⬜ 未验证 | ⬜ 未验证 | ⬜ 未验证 |
 
@@ -421,5 +455,7 @@ Minecraft 是 Mojang Studios 的商标。本项目为独立第三方工具，与
 | Windows 安装包用 `exe`（WiX）还是 `msi`，以及是否需要代码签名证书 | 待确认（负责人：lead） |
 | macOS 是否具备签名与公证条件（Apple Developer 账号） | 待确认（负责人：lead） |
 | Linux 首发目标发行版（deb 优先还是 rpm 优先） | 待确认（负责人：lead） |
-| 发布渠道（GitHub Releases？是否有其他镜像） | 待确认（负责人：lead） |
+| 发布渠道（GitHub Releases？是否有其他镜像） | **GitHub Releases（`bingeric/mcxz`）**，由 `.github/workflows/release.yml` 发布；是否需要其他镜像仍待确认（负责人：lead） |
+| GitHub Actions 的两条 workflow 是否真的能跑通 | ⚪ **未验证**：本机无网络，只做了本地静态校验与内嵌脚本试跑（详见 §2.5） |
+| `-src.zip` 源码包是否也交给 workflow 生成 | ⚪ 未做：当前需人工附上（GPL §6 义务，见 §6） |
 | 项目版权持有人与年份（`LICENSE` 无版权行，影响 §5 与 GPL §5(a)） | 待确认（负责人：lead） |

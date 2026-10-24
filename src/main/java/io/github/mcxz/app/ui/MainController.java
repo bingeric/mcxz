@@ -36,9 +36,11 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.control.Menu;
+import javafx.scene.control.MenuBar;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleButton;
@@ -129,7 +131,16 @@ public final class MainController {
     private final ProgressBar progressBar = new ProgressBar(0);
     private final Button installButton = new Button();
     private final Button refreshButton = new Button();
-    private final TextArea logArea = new TextArea();
+    /**
+     * The log lives in its own window, opened from the menu bar.
+     *
+     * <p>See {@link LogWindow} for why: a live log in the form's footer permanently
+     * reserved six rows whether or not anything was being logged.
+     */
+    private final LogWindow logWindow = new LogWindow();
+
+    private final Menu viewMenu = new Menu();
+    private final MenuItem logMenuItem = new MenuItem();
 
     private final Label titleLabel = new Label();
     private final Label subtitleLabel = new Label();
@@ -139,7 +150,6 @@ public final class MainController {
     private final Label loaderHeading = new Label();
     private final Label loaderLabel = new Label();
     private final Label loaderVersionLabel = new Label();
-    private final Label logHeading = new Label();
     private final Tooltip directoryTooltip = new Tooltip();
 
     /** Set while an install is running; guards every control that could race it. */
@@ -194,16 +204,53 @@ public final class MainController {
     public void shutdown() {
         cancelRequested.set(true);
         worker.shutdownNow();
+        logWindow.close();
     }
 
     // ---------------------------------------------------------------- layout
 
     private void build() {
-        root.setTop(buildHeader());
-        root.setCenter(buildBody());
+        root.setTop(buildMenuBar());
+        // Header and body share the centre: the menu bar owns the top edge now, and
+        // the header has to stay directly above the form rather than above the menu.
+        VBox content = new VBox(buildHeader(), buildBody());
+        VBox.setVgrow(content.getChildren().get(1), Priority.ALWAYS);
+        root.setCenter(content);
         root.setBottom(buildFooter());
         root.setPadding(new Insets(12));
         root.setPrefWidth(960);
+    }
+
+    /**
+     * The menu bar.
+     *
+     * <p>Only a "View" menu so far, holding the log window. A menu bar rather than a
+     * button because this is the first of what will be several window-level commands
+     * (log, settings, about), and a row of stray buttons above the form would compete
+     * with the form itself.
+     */
+    private Parent buildMenuBar() {
+        logMenuItem.setOnAction(event -> toggleLogWindow());
+        viewMenu.getItems().setAll(logMenuItem);
+        MenuBar menuBar = new MenuBar(viewMenu);
+        menuBar.getStyleClass().add("app-menu");
+        return menuBar;
+    }
+
+    /** Opens the log window, or closes it if it is already open. */
+    private void toggleLogWindow() {
+        if (logWindow.isShowing()) {
+            logWindow.hide();
+        } else {
+            logWindow.show(stageOf());
+        }
+        refreshLogMenuItem();
+    }
+
+    /** Keeps the menu item's text in step with whether the window is open. */
+    private void refreshLogMenuItem() {
+        logMenuItem.setText(Messages.get(
+                logWindow.isShowing() ? "menu.view.log.hide" : "menu.view.log.show"));
     }
 
     private Parent buildHeader() {
@@ -461,19 +508,9 @@ public final class MainController {
 
         HBox progressRow = new HBox(10, statusLabel, progressBar, installButton);
         progressRow.setAlignment(Pos.CENTER_LEFT);
-        progressRow.setPadding(new Insets(12, 0, 8, 0));
+        progressRow.setPadding(new Insets(12, 0, 0, 0));
         statusLabel.setMinWidth(Region.USE_PREF_SIZE);
-
-        logArea.setEditable(false);
-        logArea.setPrefRowCount(6);
-        logArea.setWrapText(false);
-        logArea.setStyle("-fx-font-family: 'Consolas', monospace; -fx-font-size: 11px;");
-        logHeading.getStyleClass().add("section-title");
-        VBox logBox = new VBox(4, logHeading, logArea);
-        VBox.setVgrow(logArea, Priority.ALWAYS);
-
-        VBox footer = new VBox(progressRow, logBox);
-        return footer;
+        return progressRow;
     }
 
     // ------------------------------------------------------------- language
@@ -606,7 +643,9 @@ public final class MainController {
         sourceModeLabel.setText(Messages.get("app.label.source"));
         sourceModeBox.setButtonCell(sourceModeCell());
         companionApiBox.setText(Messages.get(companionApiLabelKey()));
-        logHeading.setText(Messages.get("app.label.log"));
+        viewMenu.setText(Messages.get("menu.view"));
+        refreshLogMenuItem();
+        logWindow.retranslate();
         languageCaption.setText(Messages.get("app.label.language"));
         if (!installing.get()) {
             installButton.setText(Messages.get("app.button.install"));
@@ -1218,25 +1257,19 @@ public final class MainController {
         alert.showAndWait();
     }
 
-    private void appendLog(String line) {
-        logArea.appendText(line + System.lineSeparator());
-        // Keep the buffer bounded; the file log keeps everything.
-        String text = logArea.getText();
-        if (text.length() > 40_000) {
-            logArea.setText(text.substring(text.length() - 30_000));
-        }
-    }
-
     /**
      * Receives a line from the shared logger.
      *
      * <p>Public because the logger is built before this class exists and the
      * launcher hands it over afterwards. The line arrives already formatted and
-     * redacted, so it is shown verbatim — that is what makes the pane and the log
-     * file agree, which is the property the error-handling document promises.
+     * redacted, so it is shown verbatim — that is what makes the log window and the
+     * log file agree, which is the property the error-handling document promises.
+     *
+     * <p>Lines are buffered even while the window is closed, so opening it later
+     * shows the whole run rather than the tail after the last open.
      */
     public void appendLogLine(String line) {
-        appendLog(line);
+        logWindow.append(line);
     }
 
     /**

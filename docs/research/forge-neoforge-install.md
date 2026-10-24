@@ -308,7 +308,7 @@ host 混用 `maven.minecraftforge.net` 与 `libraries.minecraft.net`。
 | `{INSTALLER}` | 正在运行的 **installer jar 文件路径** | `--archive {INSTALLER}` 用于 EXTRACT_FILES |
 | `{LIBRARY_DIR}` | `<gameDir>/libraries` | `serverJarPath` 展开为 `<libraries>/net/minecraft/server/<ver>/...` |
 | `{SIDE}` | 字符串 `client` 或 `server` | `--side client` |
-| `{BINPATCH}` | `install_profile.data.BINPATCH.<side>` → 从 installer jar 解出的 `data/client.lzma` | 日志 `--apply, C:\Users\eric\AppData\Local\Temp\dsh-...\forge_installer...\data\client.lzma` |
+| `{BINPATCH}` | `install_profile.data.BINPATCH.<side>` → 从 installer jar 解出的 `data/client.lzma` | 日志 `--apply, <java.io.tmpdir>\forge_installer...\data\client.lzma` |
 
 另外 3 个不在题目里但同样要用到的：`{MINECRAFT_VERSION}`（=1.20.1）、`{MCP_VERSION}`、以及 `data` 里的全部 KEY 名（`{MC_SLIM}`、`{MC_SRG}`、`{MAPPINGS}`、`{MERGED_MAPPINGS}`、`{MOJMAPS}`、`{PATCHED}`、`{MC_UNPACKED}`…），它们的值由 `data` 表解析得到。
 

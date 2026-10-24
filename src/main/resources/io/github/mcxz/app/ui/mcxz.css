@@ -120,3 +120,22 @@
 .category-tab:selected:hover {
     -fx-background-color: #2a63c6;
 }
+
+/* The menu bar sits above the form on a slightly darker strip so it reads as
+   chrome rather than as the first row of the form. */
+.app-menu {
+    -fx-background-color: #eef1f5;
+    -fx-padding: 0 2 0 0;
+}
+
+/* The log window. A monospaced face here, unlike the rest of the app: log lines
+   are aligned columns of a timestamp, a level and a thread name, and only a
+   fixed-width font keeps those readable while scrolling. */
+.log-root {
+    -fx-background-color: #ffffff;
+}
+
+.log-area {
+    -fx-font-family: "Consolas", "Menlo", "DejaVu Sans Mono", monospace;
+    -fx-font-size: 11px;
+}

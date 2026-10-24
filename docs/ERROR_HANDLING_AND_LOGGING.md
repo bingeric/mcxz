@@ -165,9 +165,15 @@ if (lastError != null && !lastError.isRetryable()) {
 | sink | 类 | 行为 |
 |---|---|---|
 | 文件 | [`LogFiles`](../src/main/java/io/github/mcxz/app/logging/LogFiles.java) | `<UserConfig 目录>/logs/mcxz.log`，追加写；单文件超 4 MB 时轮转为 `mcxz.1.log` / `mcxz.2.log` / `mcxz.3.log` 并保留 3 代 |
-| 界面 | [`LogStream`](../src/main/java/io/github/mcxz/app/ui/LogStream.java) | 缓冲最多 2000 行，`attach` 前的行按序重放；`Platform.runLater` 投递到 JavaFX 线程 |
+| 界面 | [`LogStream`](../src/main/java/io/github/mcxz/app/ui/LogStream.java) → [`LogWindow`](../src/main/java/io/github/mcxz/app/ui/LogWindow.java) | 缓冲最多 2000 行，`attach` 前的行按序重放；`Platform.runLater` 投递到 JavaFX 线程 |
 
 两者挂在**同一个** `RedactingLogger` 上（`AppContext.create(mode, LogStream, LogFiles.sink(...))`），因此 §6.1 承诺的「UI 显示与文件一模一样的行」是结构性保证，而不是两条独立代码路径的巧合。`MainController` 的所有状态更新走 `logThroughLogger(key, args)`，不让本地化文案只进面板。
+
+**界面上的位置：顶部菜单「视图 → 查看日志」打开的独立窗口，不在主窗口里。** 主窗口是表单，日志是流：并排放在一起时，日志要么占掉表单的高度、要么缩成一个看不清的几行框。窗口行为有三条约定：
+
+- **关闭是隐藏，不是销毁**：关窗期间到达的行仍然进 `LogWindow` 自己的镜像缓冲，重新打开能看到整轮运行的完整日志，不会出现「关了窗就断片」。
+- **缓冲上界 40 000 字符，超限裁剪到 30 000**：与文件 sink 的 4 MB × 4 代不同，界面缓冲有上界是因为它独占内存；裁剪保留最新，因为用户关心的是刚刚发生了什么。
+- **`LogWindow` 的 `show()` 才创建 `Stage`**：构造 controller 时主窗口还不存在，而日志窗口需要 `initOwner(主窗口)` 才能跟随任务栏与层级。
 
 文件写失败**不中止安装**：`LogFiles` 把 `IOException` 吞掉（「an unwritable profile directory is a reason to lose the log, not a reason to refuse to start」）。界面 sink 抛异常同样被 `RedactingLogger` 隔离。
 
@@ -182,7 +188,7 @@ if (lastError != null && !lastError.isRetryable()) {
 | `WARN` | 可恢复的问题 | `Download stalled, retrying`、`Switching to a fallback download source: <path>`、`Fetching <what> failed (<host>)`、`Download pool did not exit within 5s` |
 | `ERROR` | 导致安装中止的问题 | `N files failed to download; install aborted`、`download worker threw: <class>` |
 
-`RedactingLogger.trimTo(int max)` 只保留最后 N 行，防止长安装把内存撑爆。`lines()` 返回缓冲区副本供 UI 在窗口晚开时回填。
+`RedactingLogger.trimTo(int max)` 只保留最后 N 行，`lines()` 返回缓冲区副本。**注意界面的回填不走这两个方法**：`LogWindow` 有自己的一份镜像缓冲（见上一节），因为日志窗口可以在运行中途被反复开关，而 `RedactingLogger` 的缓冲在构造时就按固定上限裁剪过，无法单独为一个窗口保留更长的历史。
 
 ## 7. 脱敏（唯一的隐私防线）
 

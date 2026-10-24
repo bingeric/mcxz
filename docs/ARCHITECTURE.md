@@ -185,6 +185,6 @@ PENDING → QUEUED → RUNNING → {SUCCEEDED | FAILED | CANCELLED}
 - 微软 OAuth 认证 → `app.auth`（新增）
 - 启动游戏 → `app.launch`（新增）
 - 整合包导入 → `app.modpack`（新增）
-- 英语以外的语言 → 只需新增 `messages_<tag>.properties` 并在 `Messages.normalize` 里加一条映射；**i18n 框架本身已完成**（`app.i18n`，中英各 287 key）
+- 英语以外的语言 → 只需新增 `messages_<tag>.properties` 并在 `Messages.normalize` 里加一条映射；**i18n 框架本身已完成**（`app.i18n`，中英各 290 key）
 
 扩展时**不得**把新逻辑塞进现有 loader 或 download，按新包边界添加。
