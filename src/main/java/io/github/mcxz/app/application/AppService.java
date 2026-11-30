@@ -43,6 +43,7 @@ public final class AppService {
     private final InstallPlanner planner;
     private final Installer installer;
     private final io.github.mcxz.app.logging.AppLogger logger;
+    private final Runnable extraCacheInvalidator;
 
     public AppService(
             MetadataService metadata,
@@ -50,11 +51,22 @@ public final class AppService {
             InstallPlanner planner,
             Installer installer,
             io.github.mcxz.app.logging.AppLogger logger) {
+        this(metadata, loaders, planner, installer, logger, () -> { });
+    }
+
+    public AppService(
+            MetadataService metadata,
+            LoaderRegistry loaders,
+            InstallPlanner planner,
+            Installer installer,
+            io.github.mcxz.app.logging.AppLogger logger,
+            Runnable extraCacheInvalidator) {
         this.metadata = Objects.requireNonNull(metadata, "metadata");
         this.loaders = Objects.requireNonNull(loaders, "loaders");
         this.planner = Objects.requireNonNull(planner, "planner");
         this.installer = Objects.requireNonNull(installer, "installer");
         this.logger = Objects.requireNonNull(logger, "logger");
+        this.extraCacheInvalidator = extraCacheInvalidator == null ? () -> { } : extraCacheInvalidator;
     }
 
     /**
@@ -183,7 +195,8 @@ public final class AppService {
             }
 
             return planner.plan(gameDirectory, minecraftVersion, versionJson,
-                    rawJsonOf(versionJson), assetIndex, loader, provider, loaderVersion, addition);
+                    rawJsonOf(versionJson), assetIndex, loader, provider, loaderVersion,
+                    addition, effective.versionIsolation());
         } catch (MetadataService.MetadataFetchException e) {
             throw new AppServiceException(e.error());
         } catch (UnsupportedVersionException e) {
@@ -290,6 +303,7 @@ public final class AppService {
     /** Drops cached metadata, e.g. after a network failure and a retry. */
     public void resetMetadataCache() {
         metadata.invalidate();
+        extraCacheInvalidator.run();
     }
 
     /** Which loaders this build can offer. */

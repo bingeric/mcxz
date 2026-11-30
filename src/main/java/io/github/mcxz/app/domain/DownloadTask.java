@@ -20,7 +20,8 @@ public final class DownloadTask {
         Objects.requireNonNull(taskId, "taskId");
         Objects.requireNonNull(file, "file");
         this.file = file;
-        this.progress = new AtomicReference<>(Progress.pending(taskId));
+        long plannedSize = file.integrity().hasSize() ? file.integrity().size() : -1L;
+        this.progress = new AtomicReference<>(Progress.pending(taskId, plannedSize));
     }
 
     public String taskId() {

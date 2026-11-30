@@ -1,45 +1,74 @@
+/*
+ * MCXZ -- Minecraft Java Edition installer
+ * Copyright (C) 2026 MCXZ contributors
+ *
+ * This program is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation, version 3 of the License only.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY
+ * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+ * PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with
+ * this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package io.github.mcxz.app.ui;
 
 import io.github.mcxz.app.application.AppContext;
 import io.github.mcxz.app.application.AppService;
-import io.github.mcxz.app.application.InstallProgress;
 import io.github.mcxz.app.application.InstallPlanner;
+import io.github.mcxz.app.application.InstallProgress;
 import io.github.mcxz.app.application.Installer;
 import io.github.mcxz.app.domain.AppError;
+import io.github.mcxz.app.domain.ErrorType;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.LoaderId;
+import io.github.mcxz.app.domain.ManagedFile;
 import io.github.mcxz.app.domain.MinecraftVersion;
 import io.github.mcxz.app.domain.Note;
+import io.github.mcxz.app.domain.SourceMode;
 import io.github.mcxz.app.domain.VersionCategory;
-import io.github.mcxz.app.domain.VersionType;
+import io.github.mcxz.app.filesystem.GameDirectory;
+import io.github.mcxz.app.filesystem.MinecraftLayout;
 import io.github.mcxz.app.i18n.Messages;
+import io.github.mcxz.app.loader.LoaderOptions;
 import io.github.mcxz.app.loader.LoaderVersion;
 import io.github.mcxz.app.runtime.UserConfig;
-import java.nio.file.Files;
+import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import javafx.animation.PauseTransition;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Parent;
-import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
-import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
 import javafx.scene.control.Menu;
 import javafx.scene.control.MenuBar;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.OverrunStyle;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.RadioButton;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Toggle;
@@ -48,45 +77,27 @@ import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.RowConstraints;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Stage;
+import javafx.stage.Window;
+import javafx.util.Duration;
 import javafx.util.StringConverter;
 
 /**
- * The single window.
+ * Coordinates the JavaFX installer window with {@link AppService}.
  *
- * <h2>Threading</h2>
- *
- * <p>Every network call and every file operation runs on a background executor;
- * the FX thread only ever mutates controls. Progress arrives from worker threads,
- * so {@link #postProgress} hops back to the FX thread before touching the UI, and
- * coalesces: a plan with thousands of files generates far more snapshots than the
- * screen can show, and repainting per snapshot would starve the event loop.
- *
- * <h2>What this class may not do</h2>
- *
- * <p>No HTTP, no JSON, no hashing, no path construction beyond handing a
- * {@link Path} to the service. Everything the window shows comes from
- * {@link AppService} or from the domain records it returns. That is what keeps the
- * mirror rules and loader quirks out of the GUI.
- *
- * <h2>Translations</h2>
- *
- * <p>No user-visible string is written inline: every label, status and dialog text
- * comes from {@link Messages}. Because of that, switching the language while the
- * window is open is just a matter of re-running {@link #retranslate()}, which walks
- * the controls that hold text and resets them. The tree is never rebuilt, so the
- * version list's selection, the scroll position and a running install all survive
- * the switch.
+ * <p>All network and file-system work runs on {@link #worker}; the FX
+ * application thread only updates controls and reads user selections.
  */
 public final class MainController {
 
-    /** Language menu entry that follows the operating system instead of a fixed tag. */
     private static final String AUTO_LANGUAGE_TAG = "auto";
 
     private final AppContext context;
@@ -94,85 +105,99 @@ public final class MainController {
     private final UserConfig config;
     private final ExecutorService worker;
 
-    private final BorderPane root = new BorderPane();
+    private final AtomicBoolean activeRun = new AtomicBoolean(false);
+    private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+    private final AtomicLong versionLoadGen = new AtomicLong();
+    private final AtomicLong loaderLoadGen = new AtomicLong();
+    private final AtomicLong companionGen = new AtomicLong();
+    private final AtomicLong installedScanGen = new AtomicLong();
+    private final AtomicLong planGen = new AtomicLong();
+    private final AtomicReference<InstallProgress> pendingProgress = new AtomicReference<>();
+    private final AtomicBoolean progressScheduled = new AtomicBoolean(false);
+    private final PauseTransition directoryDebounce = new PauseTransition(Duration.millis(250));
 
-    private final TextField directoryField = new TextField();
-    private final ComboBox<io.github.mcxz.app.domain.SourceMode> sourceModeBox = new ComboBox<>();
-    private final Label sourceModeLabel = new Label();
-    private final TextField filterField = new TextField();
-    private final ToggleGroup categoryGroup = new ToggleGroup();
-    /**
-     * Holds the version-group tabs.
-     *
-     * <p>A {@link javafx.scene.layout.FlowPane} rather than an {@code HBox}:
-     * five tabs with counts ("April Fools (9)") need roughly 460px, and the
-     * column is only 386px wide, so an {@code HBox} would silently clip the last
-     * labels to "愚人节版 (..." and "全部 (9..." — unreadable and, worse, the
-     * number a user wants (how many versions are in the group) would be missing.
-     */
-    private final javafx.scene.layout.FlowPane categoryBar = new javafx.scene.layout.FlowPane(6, 4);
-    /** The tab buttons in {@link VersionCategory} order, filled by the panel builder. */
-    private java.util.List<ToggleButton> categoryTabs = java.util.List.of();
-    private final javafx.scene.control.ListView<MinecraftVersion> versionList =
-            new javafx.scene.control.ListView<>();
-    private final ComboBox<LoaderId> loaderBox = new ComboBox<>();
-    private final ComboBox<LoaderVersion> loaderVersionBox = new ComboBox<>();
-    /**
-     * Offers the loader's companion API mod (Fabric API / Quilted Fabric API).
-     *
-     * <p>Hidden by default and only shown once the chosen loader and game version are
-     * known to publish one: a checkbox that stays visible but does nothing would be a
-     * promise the installer cannot keep.
-     */
-    private final CheckBox companionApiBox = new CheckBox();
-    private final ComboBox<String> languageBox = new ComboBox<>();
-    private final Label planLabel = new Label();
-    private final Label statusLabel = new Label();
-    private final ProgressBar progressBar = new ProgressBar(0);
-    private final Button installButton = new Button();
-    private final Button refreshButton = new Button();
-    /**
-     * The log lives in its own window, opened from the menu bar.
-     *
-     * <p>See {@link LogWindow} for why: a live log in the form's footer permanently
-     * reserved six rows whether or not anything was being logged.
-     */
+    private final List<MinecraftVersion> allVersions = new ArrayList<>();
+    private final Map<VersionCategory, ToggleButton> categoryTabs =
+            new EnumMap<>(VersionCategory.class);
+    private final Map<LoaderId, RadioButton> loaderRadios = new EnumMap<>(LoaderId.class);
+    private final int[] categoryCounts = new int[VersionCategory.values().length];
+
+    private final BorderPane root = new BorderPane();
     private final LogWindow logWindow = new LogWindow();
 
+    // Header & menus
     private final Menu viewMenu = new Menu();
     private final MenuItem logMenuItem = new MenuItem();
-
     private final Label titleLabel = new Label();
     private final Label subtitleLabel = new Label();
-    private final Label directoryLabel = new Label();
-    private final Button browseButton = new Button();
-    private final Label versionHeading = new Label();
-    private final Label loaderHeading = new Label();
-    private final Label loaderLabel = new Label();
-    private final Label loaderVersionLabel = new Label();
+    private final Label languageCaption = new Label();
+    private final ComboBox<String> languageBox = new ComboBox<>();
+    private final FormattedCell<String> languageButtonCell = new FormattedCell<>(this::languageLabel);
+    private final Label sourceModeLabel = new Label();
+    private final ComboBox<SourceMode> sourceModeBox = new ComboBox<>();
+    private final FormattedCell<SourceMode> sourceModeButtonCell =
+            new FormattedCell<>(SourceMode::displayName);
+    private final Button logButton = new Button();
+
+    // Directory & isolation card
+    private final Label directorySectionLabel = new Label();
+    private final TextField directoryField = new TextField();
     private final Tooltip directoryTooltip = new Tooltip();
+    private final Button browseButton = new Button();
+    private final Button openDirButton = new Button();
+    private final CheckBox autoDotMinecraftBox = new CheckBox();
+    private final CheckBox versionIsolationBox = new CheckBox();
+    private final Label resolvedRootLabel = new Label();
+    private final Tooltip resolvedRootTooltip = new Tooltip();
+    private final Label installedCountLabel = new Label();
 
-    /** Set while an install is running; guards every control that could race it. */
-    private final AtomicBoolean installing = new AtomicBoolean(false);
-    private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+    // Version card
+    private final Label versionHeading = new Label();
+    private final Label versionCountLabel = new Label();
+    private final Button refreshButton = new Button();
+    private final TextField filterField = new TextField();
+    private final Button clearSearchButton = new Button();
+    private final ToggleGroup categoryGroup = new ToggleGroup();
+    private final ListView<MinecraftVersion> versionList = new ListView<>();
 
-    /**
-     * Set while the source-mode selector is being restored from the settings.
-     *
-     * <p>Selecting the saved value fires the change listener, which would persist
-     * the setting again and announce a change the user did not make.
-     */
-    private boolean restoringSourceMode;
+    // Loader & summary cards
+    private final Label loaderHeading = new Label();
+    private final ToggleGroup loaderGroup = new ToggleGroup();
+    private final Label loaderVersionLabel = new Label();
+    private final ComboBox<LoaderVersion> loaderVersionBox = new ComboBox<>();
+    private final FormattedCell<LoaderVersion> loaderVersionButtonCell =
+            new FormattedCell<>(this::formatLoaderVersion);
+    private final CheckBox companionApiBox = new CheckBox();
+    private final Label companionApiHintLabel = new Label();
 
-    private List<MinecraftVersion> allVersions = List.of();
-    private InstallPlan currentPlan;
-    private long lastProgressPaint;
-    /** Key and arguments of the current status line, or null for free text. */
-    private String statusTextKey;
-    private Object[] statusTextArgs;
+    private final Label summaryHeading = new Label();
+    private final Label summaryVersionKeyLabel = new Label();
+    private final Label summaryVersionValLabel = new Label();
+    private final Label summaryDirKeyLabel = new Label();
+    private final Label summaryDirValLabel = new Label();
+    private final Label summaryIsoKeyLabel = new Label();
+    private final Label summaryIsoValLabel = new Label();
+    private final Label summarySourceKeyLabel = new Label();
+    private final Label summarySourceValLabel = new Label();
+
+    // Footer
+    private final Label statusLabel = new Label();
+    private final Label stepLabel = new Label();
+    private final ProgressBar progressBar = new ProgressBar(0);
+    private final Button installButton = new Button();
+
+    private VersionCategory activeCategory = VersionCategory.RELEASE;
+    private volatile Set<String> installedVersions = Set.of();
+    private String statusTextKey = "status.ready";
+    private Object[] statusTextArgs = new Object[0];
+    private boolean userTriggeredLanguageChange;
+    private boolean userTriggeredSourceChange;
+    private boolean suppressDirectoryPersist;
+    private boolean restoringSelection;
+    private String lastSelectedVersionId;
 
     public MainController(AppContext context) {
-        this(context, null);
+        this(context, UserConfig.open());
     }
 
     public MainController(AppContext context, UserConfig config) {
@@ -184,7 +209,14 @@ public final class MainController {
             thread.setDaemon(true);
             return thread;
         });
+
+        logWindow.setOnVisibilityChanged(this::refreshLogMenuItem);
+        directoryDebounce.setOnFinished(event -> {
+            persistDirectoryIfValid();
+            refreshInstalledVersions();
+        });
         build();
+        restoreSettings();
         Messages.addListener(() -> Platform.runLater(this::retranslate));
         retranslate();
     }
@@ -193,12 +225,9 @@ public final class MainController {
         return root;
     }
 
-    /** Called after the stage is shown, so the first refresh has a visible window. */
     public void start() {
-        directoryField.setText(McxzLauncher.defaultGameDirectory().toString());
-        selectStoredSourceMode();
-        selectStoredLanguage();
         loadVersions();
+        refreshInstalledVersions();
     }
 
     public void shutdown() {
@@ -207,67 +236,88 @@ public final class MainController {
         logWindow.close();
     }
 
-    // ---------------------------------------------------------------- layout
+    public void appendLogLine(String line) {
+        logWindow.append(line);
+    }
 
     private void build() {
-        root.setTop(buildMenuBar());
-        // Header and body share the centre: the menu bar owns the top edge now, and
-        // the header has to stay directly above the form rather than above the menu.
-        VBox content = new VBox(buildHeader(), buildBody());
-        VBox.setVgrow(content.getChildren().get(1), Priority.ALWAYS);
-        root.setCenter(content);
+        root.getStyleClass().add("app-root");
+
+        MenuBar menuBar = buildMenuBar();
+        VBox header = buildHeader();
+        root.setTop(new VBox(menuBar, header));
+
+        VBox directoryCard = buildDirectoryCard();
+        VBox versionCard = buildVersionCard();
+        VBox rightColumn = new VBox(12, buildLoaderCard(), buildSummaryCard());
+        rightColumn.setMinWidth(0);
+        rightColumn.setMaxWidth(Double.MAX_VALUE);
+
+        ScrollPane rightScroll = new ScrollPane(rightColumn);
+        rightScroll.setFitToWidth(true);
+        rightScroll.setFitToHeight(false);
+        rightScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        rightScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        rightScroll.getStyleClass().add("card-scroll");
+        rightScroll.setMinWidth(0);
+        rightScroll.setMinHeight(0);
+
+        GridPane columns = new GridPane();
+        columns.setHgap(12);
+        columns.setMinWidth(0);
+        columns.setMinHeight(0);
+        ColumnConstraints leftCol = new ColumnConstraints();
+        leftCol.setPercentWidth(50);
+        leftCol.setHgrow(Priority.ALWAYS);
+        leftCol.setFillWidth(true);
+        ColumnConstraints rightCol = new ColumnConstraints();
+        rightCol.setPercentWidth(50);
+        rightCol.setHgrow(Priority.ALWAYS);
+        rightCol.setFillWidth(true);
+        RowConstraints mainRow = new RowConstraints();
+        mainRow.setVgrow(Priority.ALWAYS);
+        mainRow.setFillHeight(true);
+        columns.getColumnConstraints().addAll(leftCol, rightCol);
+        columns.getRowConstraints().add(mainRow);
+        columns.add(versionCard, 0, 0);
+        columns.add(rightScroll, 1, 0);
+        VBox.setVgrow(columns, Priority.ALWAYS);
+
+        VBox body = new VBox(12, directoryCard, columns);
+        body.setPadding(new Insets(12, 16, 12, 16));
+        body.setMinWidth(0);
+        body.setMinHeight(0);
+        VBox.setVgrow(body, Priority.ALWAYS);
+        root.setCenter(body);
+
         root.setBottom(buildFooter());
-        root.setPadding(new Insets(12));
-        root.setPrefWidth(960);
     }
 
-    /**
-     * The menu bar.
-     *
-     * <p>Only a "View" menu so far, holding the log window. A menu bar rather than a
-     * button because this is the first of what will be several window-level commands
-     * (log, settings, about), and a row of stray buttons above the form would compete
-     * with the form itself.
-     */
-    private Parent buildMenuBar() {
+    private MenuBar buildMenuBar() {
         logMenuItem.setOnAction(event -> toggleLogWindow());
-        viewMenu.getItems().setAll(logMenuItem);
-        MenuBar menuBar = new MenuBar(viewMenu);
-        menuBar.getStyleClass().add("app-menu");
-        return menuBar;
+        viewMenu.getItems().add(logMenuItem);
+        return new MenuBar(viewMenu);
     }
 
-    /** Opens the log window, or closes it if it is already open. */
-    private void toggleLogWindow() {
-        if (logWindow.isShowing()) {
-            logWindow.hide();
-        } else {
-            logWindow.show(stageOf());
-        }
-        refreshLogMenuItem();
-    }
-
-    /** Keeps the menu item's text in step with whether the window is open. */
-    private void refreshLogMenuItem() {
-        logMenuItem.setText(Messages.get(
-                logWindow.isShowing() ? "menu.view.log.hide" : "menu.view.log.show"));
-    }
-
-    private Parent buildHeader() {
+    private VBox buildHeader() {
         titleLabel.getStyleClass().add("app-title");
+        titleLabel.setMinWidth(0);
+        titleLabel.setMinHeight(Region.USE_PREF_SIZE);
         subtitleLabel.getStyleClass().add("app-subtitle");
+        subtitleLabel.setMinWidth(0);
+        subtitleLabel.setMinHeight(Region.USE_PREF_SIZE);
         VBox titles = new VBox(2, titleLabel, subtitleLabel);
+        titles.setMinWidth(0);
+        HBox.setHgrow(titles, Priority.ALWAYS);
 
-        directoryField.setPrefColumnCount(28);
-        browseButton.setOnAction(event -> chooseDirectory());
-        directoryField.setTooltip(directoryTooltip);
-
-        HBox directoryRow = new HBox(6, directoryLabel, directoryField, browseButton);
-        directoryRow.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(directoryField, Priority.ALWAYS);
-
+        languageCaption.getStyleClass().add("header-control-label");
+        languageCaption.setMinWidth(Region.USE_PREF_SIZE);
+        languageBox.setPrefWidth(116);
+        languageBox.setMinWidth(96);
         languageBox.setItems(FXCollections.observableArrayList(
                 AUTO_LANGUAGE_TAG, Messages.tag(Messages.CHINESE), Messages.tag(Messages.ENGLISH)));
+        languageBox.setButtonCell(languageButtonCell);
+        languageBox.setCellFactory(list -> new FormattedCell<>(this::languageLabel));
         languageBox.setConverter(new StringConverter<>() {
             @Override
             public String toString(String tag) {
@@ -275,692 +325,795 @@ public final class MainController {
             }
 
             @Override
-            public String fromString(String text) {
-                return null;
+            public String fromString(String string) {
+                return AUTO_LANGUAGE_TAG;
             }
         });
-        languageBox.getSelectionModel().selectedItemProperty()
-                .addListener((obs, old, tag) -> onLanguageChosen(tag));
+        languageBox.getSelectionModel().selectedItemProperty().addListener((obs, oldV, newV) -> {
+            if (newV != null && userTriggeredLanguageChange) {
+                onLanguageChosen(newV);
+            }
+        });
+
+        sourceModeLabel.getStyleClass().add("header-control-label");
+        sourceModeLabel.setMinWidth(Region.USE_PREF_SIZE);
+        sourceModeBox.setPrefWidth(160);
+        sourceModeBox.setMinWidth(120);
+        sourceModeBox.setItems(FXCollections.observableArrayList(SourceMode.values()));
+        sourceModeBox.setButtonCell(sourceModeButtonCell);
+        sourceModeBox.setCellFactory(list -> new FormattedCell<>(SourceMode::displayName));
+        sourceModeBox.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(SourceMode mode) {
+                return mode == null ? "" : mode.displayName();
+            }
+
+            @Override
+            public SourceMode fromString(String string) {
+                return SourceMode.AUTO;
+            }
+        });
+        sourceModeBox.getSelectionModel().selectedItemProperty().addListener((obs, oldV, newV) -> {
+            if (newV != null && userTriggeredSourceChange) {
+                onSourceModeChosen(newV);
+            }
+            updatePlanSummary();
+        });
+
+        logButton.getStyleClass().addAll("button-secondary", "button-small");
+        logButton.setMinWidth(Region.USE_PREF_SIZE);
+        logButton.setOnAction(event -> toggleLogWindow());
+
+        HBox controls = new HBox(
+                8,
+                sourceModeLabel,
+                sourceModeBox,
+                languageCaption,
+                languageBox,
+                logButton);
+        controls.setAlignment(Pos.CENTER_RIGHT);
+        controls.setMinWidth(Region.USE_PREF_SIZE);
+
+        HBox row = new HBox(12, titles, controls);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.getStyleClass().add("header-bar");
+        return new VBox(row);
+    }
+
+    private VBox buildDirectoryCard() {
+        directorySectionLabel.getStyleClass().add("section-title");
+
+        directoryField.setTooltip(directoryTooltip);
+        directoryField.setMinWidth(0);
+        HBox.setHgrow(directoryField, Priority.ALWAYS);
+        directoryField.textProperty().addListener((obs, oldV, newV) -> onDirectoryChanged());
+        directoryField.setOnAction(event -> flushDirectoryChange());
+        directoryField.focusedProperty().addListener((obs, wasFocused, isFocused) -> {
+            if (wasFocused && !isFocused) {
+                flushDirectoryChange();
+            }
+        });
+
+        browseButton.getStyleClass().add("button-secondary");
+        browseButton.setMinWidth(Region.USE_PREF_SIZE);
+        browseButton.setOnAction(event -> chooseDirectory());
+
+        openDirButton.getStyleClass().add("button-secondary");
+        openDirButton.setMinWidth(Region.USE_PREF_SIZE);
+        openDirButton.setOnAction(event -> {
+            Path target = resolvedGameDirectory();
+            if (target != null) {
+                UiDialogs.openDirectory(ownerWindow(), target);
+            } else {
+                UiDialogs.showDirectoryUnavailable(ownerWindow());
+            }
+        });
+
+        HBox pathRow = new HBox(8, directoryField, browseButton, openDirButton);
+        pathRow.setAlignment(Pos.CENTER_LEFT);
+
+        autoDotMinecraftBox.selectedProperty().addListener((obs, oldV, newV) -> {
+            saveBooleanConfig(UserConfig.KEY_AUTO_DOT_MINECRAFT, newV);
+            updateDirectoryPreview();
+            refreshInstalledVersions();
+            updatePlanSummary();
+        });
+
+        versionIsolationBox.selectedProperty().addListener((obs, oldV, newV) -> {
+            saveBooleanConfig(UserConfig.KEY_VERSION_ISOLATION, newV);
+            updateCompanionApiHint();
+            updatePlanSummary();
+        });
+
+        FlowPane toggles = new FlowPane(16, 4, autoDotMinecraftBox, versionIsolationBox);
+        toggles.setAlignment(Pos.CENTER_LEFT);
+        toggles.setMinWidth(0);
+        toggles.setMinHeight(Region.USE_PREF_SIZE);
+
+        resolvedRootLabel.getStyleClass().add("hint-path");
+        resolvedRootLabel.setMinWidth(0);
+        resolvedRootLabel.setMinHeight(Region.USE_PREF_SIZE);
+        resolvedRootLabel.setTextOverrun(OverrunStyle.CENTER_ELLIPSIS);
+        resolvedRootLabel.setTooltip(resolvedRootTooltip);
+        HBox.setHgrow(resolvedRootLabel, Priority.ALWAYS);
+
+        installedCountLabel.getStyleClass().add("muted");
+        installedCountLabel.setMinWidth(Region.USE_PREF_SIZE);
+        HBox previewRow = new HBox(10, resolvedRootLabel, installedCountLabel);
+        previewRow.setAlignment(Pos.CENTER_LEFT);
+
+        VBox card = new VBox(6, directorySectionLabel, pathRow, toggles, previewRow);
+        card.getStyleClass().add("card");
+        card.setMinWidth(0);
+        card.setMaxWidth(Double.MAX_VALUE);
+        toggles.prefWrapLengthProperty().bind(
+                Bindings.max(220.0, card.widthProperty().subtract(36)));
+        return card;
+    }
+
+    private VBox buildVersionCard() {
+        versionHeading.getStyleClass().add("section-title");
+        versionCountLabel.getStyleClass().add("muted");
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        HBox topRow = new HBox(10, titles, spacer, languageLabelNode(), languageBox);
-        topRow.setAlignment(Pos.CENTER_LEFT);
-
-        VBox header = new VBox(10, topRow, directoryRow);
-        header.setPadding(new Insets(0, 0, 12, 0));
-        return header;
-    }
-
-    /** The "Language:" caption, kept in a field-free holder so it retranslates too. */
-    private javafx.scene.Node languageLabelNode() {
-        languageCaption.getStyleClass().add("section-hint");
-        return languageCaption;
-    }
-
-    private final Label languageCaption = new Label();
-
-    private Parent buildBody() {
-        GridPane grid = new GridPane();
-        grid.setHgap(16);
-        grid.setVgap(10);
-
-        ColumnConstraints left = new ColumnConstraints();
-        left.setPercentWidth(42);
-        ColumnConstraints right = new ColumnConstraints();
-        right.setPercentWidth(58);
-        grid.getColumnConstraints().addAll(left, right);
-
-        grid.add(buildVersionPanel(), 0, 0);
-        grid.add(buildLoaderPanel(), 1, 0);
-
-        return grid;
-    }
-
-    private VBox buildVersionPanel() {
-        versionHeading.getStyleClass().add("section-title");
-
-        filterField.textProperty().addListener((obs, old, value) -> applyFilter());
-        filterField.setPrefWidth(150);
-
-        versionList.setPrefHeight(320);
-        versionList.setCellFactory(view -> new ListCell<>() {
-            @Override
-            protected void updateItem(MinecraftVersion item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) {
-                    setText(null);
-                    setGraphic(null);
-                    return;
-                }
-                Label id = new Label(item.id());
-                Label type = new Label(labelOf(item.type()));
-                type.getStyleClass().add("version-type");
-                HBox row = new HBox(8, id, type);
-                row.setAlignment(Pos.CENTER_LEFT);
-                setGraphic(row);
-                setText(null);
-            }
+        refreshButton.getStyleClass().addAll("button-secondary", "button-small");
+        refreshButton.setOnAction(event -> {
+            service.resetMetadataCache();
+            loadVersions();
         });
-        versionList.getSelectionModel().selectedItemProperty()
-                .addListener((obs, old, value) -> onVersionSelected(value));
 
-        refreshButton.setOnAction(event -> loadVersions());
+        HBox titleRow = new HBox(8, versionHeading, spacer, versionCountLabel, refreshButton);
+        titleRow.setAlignment(Pos.CENTER_LEFT);
 
-        // One tab per group. Releases stay first and selected by default:
-        // snapshots outnumber releases roughly seven to one, so a list that
-        // starts unfiltered buries every stable version under a wall of
-        // 26.4-snapshot-N entries and makes the obvious first pick wrong.
-        categoryBar.setAlignment(Pos.CENTER_LEFT);
-        categoryBar.getStyleClass().add("category-bar");
+        HBox.setHgrow(filterField, Priority.ALWAYS);
+        filterField.textProperty().addListener((obs, oldV, newV) -> {
+            updateClearSearchVisibility();
+            applyFilter();
+        });
+
+        clearSearchButton.getStyleClass().add("button-icon");
+        clearSearchButton.setOnAction(event -> filterField.clear());
+        clearSearchButton.setManaged(false);
+        clearSearchButton.setVisible(false);
+
+        HBox searchRow = new HBox(6, filterField, clearSearchButton);
+        searchRow.setAlignment(Pos.CENTER_LEFT);
+
+        FlowPane tabBar = new FlowPane(6, 6);
+        tabBar.setAlignment(Pos.CENTER_LEFT);
+        tabBar.setMinWidth(0);
+        tabBar.setMinHeight(Region.USE_PREF_SIZE);
         for (VersionCategory category : VersionCategory.values()) {
             ToggleButton tab = new ToggleButton();
-            tab.setUserData(category);
-            tab.getStyleClass().add("category-tab");
+            tab.getStyleClass().add("pill-tab");
+            tab.setMinWidth(Region.USE_PREF_SIZE);
             tab.setToggleGroup(categoryGroup);
-            tab.selectedProperty().addListener((obs, wasSelected, isSelected) -> {
-                if (isSelected) {
-                    applyFilter();
-                }
-            });
-            categoryBar.getChildren().add(tab);
-        }
-        categoryTabs = new java.util.ArrayList<>(categoryBar.getChildren().stream()
-                .map(node -> (ToggleButton) node)
-                .toList());
-        selectCategory(VersionCategory.RELEASE);
-
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox controls = new HBox(8, filterField, spacer, refreshButton);
-        controls.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(filterField, Priority.ALWAYS);
-
-        return new VBox(8, versionHeading, categoryBar, controls, versionList);
-    }
-
-    /**
-     * Selects a version group without double-filtering.
-     *
-     * <p>Setting {@code setSelected} fires the tab's listener, which calls
-     * {@link #applyFilter()}; restoring the saved group at startup must not
-     * announce a user change, so the restore path guards it.
-     *
-     * @param category the group to show
-     */
-    private void selectCategory(VersionCategory category) {
-        for (ToggleButton tab : categoryTabs) {
-            tab.setSelected(tab.getUserData() == category);
-        }
-    }
-
-    /**
-     * Returns the currently selected version group.
-     *
-     * @return the selected group, or {@link VersionCategory#ALL} if the toggle
-     *     group somehow has no selection
-     */
-    private VersionCategory selectedCategory() {
-        Toggle toggle = categoryGroup.getSelectedToggle();
-        if (toggle == null || !(toggle.getUserData() instanceof VersionCategory category)) {
-            return VersionCategory.ALL;
-        }
-        return category;
-    }
-
-    private VBox buildLoaderPanel() {
-        loaderHeading.getStyleClass().add("section-title");
-
-        loaderBox.getItems().setAll(LoaderId.values());
-        // Start on Vanilla rather than on an empty dropdown: an unselected combo
-        // reads as "no loader is available", which is the opposite of the truth,
-        // and it leaves the install button permanently disabled until the user
-        // guesses that a choice is required.
-        loaderBox.getSelectionModel().selectFirst();
-        loaderBox.setConverter(new StringConverter<>() {
-            @Override
-            public String toString(LoaderId id) {
-                return id == null ? "" : id.displayName();
+            tab.setUserData(category);
+            if (category == activeCategory) {
+                tab.setSelected(true);
             }
+            categoryTabs.put(category, tab);
+            tabBar.getChildren().add(tab);
+        }
+        categoryGroup.selectedToggleProperty().addListener((obs, oldT, newT) -> {
+            if (newT == null) {
+                if (oldT != null) {
+                    oldT.setSelected(true);
+                }
+                return;
+            }
+            selectCategory((VersionCategory) newT.getUserData());
+        });
 
-            @Override
-            public LoaderId fromString(String text) {
-                return null;
+        versionList.getStyleClass().add("version-list");
+        versionList.setMinHeight(120);
+        versionList.setPrefHeight(260);
+        versionList.setCellFactory(list -> new VersionListCell(() -> installedVersions));
+        versionList.getSelectionModel().selectedItemProperty().addListener((obs, oldV, newV) -> {
+            if (!restoringSelection) {
+                onVersionSelected(newV);
             }
         });
-        loaderBox.getSelectionModel().selectedItemProperty()
-                .addListener((obs, old, value) -> onLoaderSelected(value));
+        VBox.setVgrow(versionList, Priority.ALWAYS);
 
+        VBox card = new VBox(8, titleRow, searchRow, tabBar, versionList);
+        card.getStyleClass().add("card");
+        card.setMinWidth(0);
+        card.setMinHeight(0);
+        card.setMaxWidth(Double.MAX_VALUE);
+        card.setMaxHeight(Double.MAX_VALUE);
+        tabBar.prefWrapLengthProperty().bind(
+                Bindings.max(200.0, card.widthProperty().subtract(36)));
+        return card;
+    }
+
+    private VBox buildLoaderCard() {
+        loaderHeading.getStyleClass().add("section-title");
+
+        FlowPane loaderFlow = new FlowPane(8, 8);
+        loaderFlow.setAlignment(Pos.CENTER_LEFT);
+        loaderFlow.setMinWidth(0);
+        loaderFlow.setMinHeight(Region.USE_PREF_SIZE);
+        for (LoaderId id : LoaderId.values()) {
+            RadioButton rb = new RadioButton();
+            rb.getStyleClass().add("loader-choice");
+            rb.setMinWidth(Region.USE_PREF_SIZE);
+            rb.setToggleGroup(loaderGroup);
+            rb.setUserData(id);
+            if (id == LoaderId.VANILLA) {
+                rb.setSelected(true);
+            }
+            loaderRadios.put(id, rb);
+            loaderFlow.getChildren().add(rb);
+        }
+        loaderGroup.selectedToggleProperty().addListener((obs, oldT, newT) -> {
+            if (newT != null) {
+                onLoaderSelected((LoaderId) newT.getUserData());
+            }
+        });
+
+        loaderVersionBox.setMaxWidth(Double.MAX_VALUE);
+        loaderVersionBox.setDisable(true);
+        loaderVersionBox.setButtonCell(loaderVersionButtonCell);
+        loaderVersionBox.setCellFactory(list -> new FormattedCell<>(this::formatLoaderVersion));
         loaderVersionBox.setConverter(new StringConverter<>() {
             @Override
             public String toString(LoaderVersion version) {
                 if (version == null) {
                     return "";
                 }
-                return version.stable()
-                        ? version.version()
-                        : version.version() + " " + Messages.get("app.label.testBuild");
+                return formatLoaderVersion(version);
             }
 
             @Override
-            public LoaderVersion fromString(String text) {
+            public LoaderVersion fromString(String string) {
                 return null;
             }
         });
-        loaderVersionBox.setMaxWidth(Double.MAX_VALUE);
-        loaderVersionBox.setDisable(true);
-        loaderVersionBox.getSelectionModel().selectedItemProperty()
-                .addListener((obs, old, value) -> updatePlanSummary());
-
-        sourceModeBox.setItems(FXCollections.observableArrayList(
-                io.github.mcxz.app.domain.SourceMode.values()));
-        sourceModeBox.setConverter(new StringConverter<>() {
-            @Override
-            public String toString(io.github.mcxz.app.domain.SourceMode mode) {
-                return mode == null ? "" : mode.displayName();
-            }
-
-            @Override
-            public io.github.mcxz.app.domain.SourceMode fromString(String text) {
-                return null;
-            }
+        loaderVersionBox.getSelectionModel().selectedItemProperty().addListener((obs, oldV, newV) -> {
+            updateCompanionApiHint();
+            updatePlanSummary();
         });
-        sourceModeBox.setMaxWidth(Double.MAX_VALUE);
-        sourceModeBox.getSelectionModel().selectedItemProperty()
-                .addListener((obs, old, mode) -> onSourceModeChosen(mode));
+        VBox loaderVersionRow = new VBox(5, loaderVersionLabel, loaderVersionBox);
 
-        GridPane form = new GridPane();
-        form.setHgap(10);
-        form.setVgap(8);
-        form.add(loaderLabel, 0, 0);
-        form.add(loaderBox, 1, 0);
-        form.add(loaderVersionLabel, 0, 1);
-        form.add(loaderVersionBox, 1, 1);
-        form.add(sourceModeLabel, 0, 2);
-        form.add(sourceModeBox, 1, 2);
-        ColumnConstraints labelColumn = new ColumnConstraints();
-        // Sized for the widest caption, not for the Chinese one: "Download source"
-        // is roughly twice the width of the other labels, and a fixed 78px column
-        // clipped it to "Download so..." in English while looking fine in Chinese.
-        labelColumn.setMinWidth(118);
-        ColumnConstraints fieldColumn = new ColumnConstraints();
-        fieldColumn.setHgrow(Priority.ALWAYS);
-        form.getColumnConstraints().addAll(labelColumn, fieldColumn);
-        loaderBox.setMaxWidth(Double.MAX_VALUE);
+        companionApiBox.setVisible(false);
+        companionApiBox.setManaged(false);
+        companionApiBox.selectedProperty().addListener((obs, oldV, newV) -> {
+            updateCompanionApiHint();
+            updatePlanSummary();
+        });
+        companionApiHintLabel.getStyleClass().add("muted");
+        companionApiHintLabel.setWrapText(true);
+        companionApiHintLabel.setMinHeight(Region.USE_PREF_SIZE);
+        companionApiHintLabel.setVisible(false);
+        companionApiHintLabel.setManaged(false);
 
-        planLabel.setWrapText(true);
-        planLabel.getStyleClass().add("plan-summary");
-
-        VBox box = new VBox(10, loaderHeading, form, companionApiBox, planLabel);
-        VBox.setVgrow(planLabel, Priority.ALWAYS);
-        return box;
+        VBox card = new VBox(10, loaderHeading, loaderFlow, loaderVersionRow, companionApiBox, companionApiHintLabel);
+        card.getStyleClass().add("card");
+        card.setMinWidth(0);
+        card.setMinHeight(Region.USE_PREF_SIZE);
+        card.setMaxWidth(Double.MAX_VALUE);
+        loaderFlow.prefWrapLengthProperty().bind(
+                Bindings.max(200.0, card.widthProperty().subtract(36)));
+        return card;
     }
 
-    private Parent buildFooter() {
+    private VBox buildSummaryCard() {
+        summaryHeading.getStyleClass().add("section-title");
+
+        GridPane grid = new GridPane();
+        grid.setHgap(10);
+        grid.setVgap(7);
+        grid.setMinWidth(0);
+        ColumnConstraints kCol = new ColumnConstraints();
+        kCol.setMinWidth(Region.USE_PREF_SIZE);
+        ColumnConstraints vCol = new ColumnConstraints();
+        vCol.setHgrow(Priority.ALWAYS);
+        vCol.setFillWidth(true);
+        grid.getColumnConstraints().addAll(kCol, vCol);
+
+        summaryVersionKeyLabel.getStyleClass().add("muted");
+        summaryDirKeyLabel.getStyleClass().add("muted");
+        summaryIsoKeyLabel.getStyleClass().add("muted");
+        summarySourceKeyLabel.getStyleClass().add("muted");
+        summaryVersionKeyLabel.setMinWidth(Region.USE_PREF_SIZE);
+        summaryDirKeyLabel.setMinWidth(Region.USE_PREF_SIZE);
+        summaryIsoKeyLabel.setMinWidth(Region.USE_PREF_SIZE);
+        summarySourceKeyLabel.setMinWidth(Region.USE_PREF_SIZE);
+
+        summaryDirValLabel.getStyleClass().add("hint-path");
+        summaryVersionValLabel.setWrapText(true);
+        summaryVersionValLabel.setMinWidth(0);
+        summaryVersionValLabel.setMinHeight(Region.USE_PREF_SIZE);
+        summaryDirValLabel.setWrapText(true);
+        summaryDirValLabel.setMinWidth(0);
+        summaryDirValLabel.setMinHeight(Region.USE_PREF_SIZE);
+        summaryIsoValLabel.setWrapText(true);
+        summaryIsoValLabel.setMinWidth(0);
+        summaryIsoValLabel.setMinHeight(Region.USE_PREF_SIZE);
+        summarySourceValLabel.setWrapText(true);
+        summarySourceValLabel.setMinWidth(0);
+        summarySourceValLabel.setMinHeight(Region.USE_PREF_SIZE);
+
+        grid.add(summaryVersionKeyLabel, 0, 0);
+        grid.add(summaryVersionValLabel, 1, 0);
+        grid.add(summaryDirKeyLabel, 0, 1);
+        grid.add(summaryDirValLabel, 1, 1);
+        grid.add(summaryIsoKeyLabel, 0, 2);
+        grid.add(summaryIsoValLabel, 1, 2);
+        grid.add(summarySourceKeyLabel, 0, 3);
+        grid.add(summarySourceValLabel, 1, 3);
+
+        VBox card = new VBox(8, summaryHeading, grid);
+        card.getStyleClass().addAll("card", "card-subtle");
+        card.setMinWidth(0);
+        card.setMinHeight(Region.USE_PREF_SIZE);
+        card.setMaxWidth(Double.MAX_VALUE);
+        return card;
+    }
+
+    private VBox buildFooter() {
+        statusLabel.getStyleClass().add("status-label");
+        statusLabel.setMinWidth(0);
+        statusLabel.setMinHeight(Region.USE_PREF_SIZE);
+        statusLabel.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(statusLabel, Priority.ALWAYS);
+
+        stepLabel.getStyleClass().add("step-label");
+        stepLabel.setMinWidth(0);
+        stepLabel.setMinHeight(Region.USE_PREF_SIZE);
+        stepLabel.setTextOverrun(OverrunStyle.CENTER_ELLIPSIS);
+        HBox topRow = new HBox(12, statusLabel, stepLabel);
+        topRow.setAlignment(Pos.CENTER_LEFT);
+
         progressBar.setMaxWidth(Double.MAX_VALUE);
-        progressBar.setPrefHeight(18);
         HBox.setHgrow(progressBar, Priority.ALWAYS);
 
-        installButton.setDefaultButton(true);
+        installButton.getStyleClass().add("button-primary");
+        installButton.setMinWidth(Region.USE_PREF_SIZE);
         installButton.setDisable(true);
         installButton.setOnAction(event -> onInstall());
 
-        HBox progressRow = new HBox(10, statusLabel, progressBar, installButton);
-        progressRow.setAlignment(Pos.CENTER_LEFT);
-        progressRow.setPadding(new Insets(12, 0, 0, 0));
-        statusLabel.setMinWidth(Region.USE_PREF_SIZE);
-        return progressRow;
+        HBox bottomRow = new HBox(12, progressBar, installButton);
+        bottomRow.setAlignment(Pos.CENTER_LEFT);
+
+        VBox footer = new VBox(6, topRow, bottomRow);
+        footer.getStyleClass().add("footer-bar");
+        stepLabel.maxWidthProperty().bind(footer.widthProperty().multiply(0.45));
+        return footer;
     }
 
-    // ------------------------------------------------------------- language
+    private void restoreSettings() {
+        suppressDirectoryPersist = true;
+        try {
+            String storedDir = config == null ? "" : config.get(UserConfig.KEY_GAME_DIR, "");
+            if (storedDir == null || storedDir.isBlank()) {
+                directoryField.setText(McxzLauncher.defaultGameDirectory().toString());
+            } else {
+                directoryField.setText(storedDir);
+            }
+            boolean autoDot = config == null || config.getBoolean(UserConfig.KEY_AUTO_DOT_MINECRAFT, true);
+            boolean isolated = config == null || config.getBoolean(UserConfig.KEY_VERSION_ISOLATION, true);
+            autoDotMinecraftBox.setSelected(autoDot);
+            versionIsolationBox.setSelected(isolated);
+        } finally {
+            suppressDirectoryPersist = false;
+        }
 
-    /**
-     * The download-source mode currently selected.
-     *
-     * <p>This decides two things at once: which hosts metadata is fetched from
-     * first, and how the download engine orders mirrors against the vendor URL.
-     * Both layers take the same enum, so the UI never has to translate one
-     * preference into two different rules.
-     */
-    private io.github.mcxz.app.domain.SourceMode selectedSourceMode() {
-        io.github.mcxz.app.domain.SourceMode mode =
-                sourceModeBox.getSelectionModel().getSelectedItem();
-        return mode == null ? io.github.mcxz.app.domain.SourceMode.AUTO : mode;
+        selectStoredSourceMode();
+        selectStoredLanguage();
+        updateDirectoryPreview();
     }
 
-    private boolean prefersMirrorMetadata() {
-        return selectedSourceMode().prefersMirrorMetadata();
-    }
-
-    /**
-     * Applies the stored source mode, then shows it in the menu.
-     *
-     * <p>Defaults to {@code AUTO} when no setting exists, which is the only mode
-     * that lets the source layer apply its measured per-route preference.
-     */
     private void selectStoredSourceMode() {
-        io.github.mcxz.app.domain.SourceMode stored =
-                io.github.mcxz.app.domain.SourceMode.fromName(
-                        config == null ? null : config.get(UserConfig.KEY_SOURCE, "AUTO"));
-        // Restoring the saved choice is not a user action: the context was built
-        // with this very mode, so announcing it would log the start-up banner twice
-        // and write the setting back to disk on every launch.
-        restoringSourceMode = true;
+        SourceMode stored = SourceMode.fromName(
+                config == null ? null : config.get(UserConfig.KEY_SOURCE, "AUTO"));
+        userTriggeredSourceChange = false;
         try {
             sourceModeBox.getSelectionModel().select(stored);
+            context.setSourceMode(stored);
         } finally {
-            restoringSourceMode = false;
+            userTriggeredSourceChange = true;
         }
     }
 
-    private void onSourceModeChosen(io.github.mcxz.app.domain.SourceMode mode) {
-        if (mode == null || restoringSourceMode) {
-            return;
-        }
+    private void onSourceModeChosen(SourceMode mode) {
         if (config != null) {
             config.setEnum(UserConfig.KEY_SOURCE, mode);
-            config.save();
         }
         context.setSourceMode(mode);
-        // The version list and every plan afterwards use the new ordering, so the
-        // cached metadata is still valid but the summary may now name a different
-        // source. Refresh it so the panel does not describe the previous choice.
+        service.resetMetadataCache();
+        logThroughLogger("status.sourceModeChanged", mode.name());
         updatePlanSummary();
-        logThroughLogger("status.sourceModeChanged", mode.displayName());
+        if (allVersions.isEmpty() && !activeRun.get()) {
+            loadVersions();
+        }
     }
 
-    private ListCell<io.github.mcxz.app.domain.SourceMode> sourceModeCell() {
-        return new ListCell<>() {
-            @Override
-            protected void updateItem(io.github.mcxz.app.domain.SourceMode item, boolean empty) {
-                super.updateItem(item, empty);
-                setText(empty || item == null ? null : item.displayName());
-            }
-        };
-    }
-
-    /**
-     * Applies the stored language choice, then shows it in the menu.
-     *
-     * <p>{@code auto} means "follow the system locale", so it is deliberately not
-     * stored as a resolved {@code en}/{@code zh}: a user who moves to a Chinese
-     * machine later should get Chinese without touching the setting again.
-     */
     private void selectStoredLanguage() {
         String tag = config == null
                 ? AUTO_LANGUAGE_TAG
                 : config.get(UserConfig.KEY_LANGUAGE, AUTO_LANGUAGE_TAG);
-        if (!AUTO_LANGUAGE_TAG.equals(tag)) {
+        userTriggeredLanguageChange = false;
+        try {
             Messages.setLocale(Messages.fromTag(tag));
+            languageBox.getSelectionModel().select(
+                    languageBox.getItems().contains(tag) ? tag : AUTO_LANGUAGE_TAG);
+        } finally {
+            userTriggeredLanguageChange = true;
         }
-        languageBox.getSelectionModel().select(
-                languageBox.getItems().contains(tag) ? tag : AUTO_LANGUAGE_TAG);
     }
 
     private void onLanguageChosen(String tag) {
-        if (tag == null) {
-            return;
-        }
-        Messages.setLocale(Messages.fromTag(tag));
         if (config != null) {
             config.set(UserConfig.KEY_LANGUAGE, tag);
-            config.save();
         }
-        // The listener registered in the constructor refreshes the texts; the
-        // stage title lives outside this class, so it is updated through the scene.
-        updateStageTitle();
+        Messages.setLocale(Messages.fromTag(tag));
     }
 
-    private void updateStageTitle() {
-        Stage stage = stageOf();
-        if (stage != null) {
-            stage.setTitle(Messages.get("app.title"));
+    private void saveBooleanConfig(String key, boolean value) {
+        if (config != null && !suppressDirectoryPersist) {
+            config.set(key, Boolean.toString(value));
         }
     }
 
-    private String languageLabel(String tag) {
-        if (AUTO_LANGUAGE_TAG.equals(tag)) {
-            return Messages.get("language.auto");
-        }
-        return Messages.displayName(Messages.fromTag(tag));
-    }
-
-    /** Resets every text this window owns to the current locale. */
-    private void retranslate() {
-        titleLabel.setText(Messages.get("app.title"));
-        subtitleLabel.setText(Messages.get("app.subtitle"));
-        directoryLabel.setText(Messages.get("app.label.gameDirectory"));
-        directoryTooltip.setText(Messages.get("app.prompt.gameDirectory"));
-        browseButton.setText(Messages.get("app.button.browse"));
-        versionHeading.setText(Messages.get("app.section.version"));
-        loaderHeading.setText(Messages.get("app.section.loader"));
-        filterField.setPromptText(Messages.get("app.label.search"));
-        updateCategoryCounts();
-        refreshButton.setText(Messages.get("app.button.refresh"));
-        loaderLabel.setText(Messages.get("app.label.loader"));
-        loaderVersionLabel.setText(Messages.get("app.label.loaderVersion"));
-        sourceModeLabel.setText(Messages.get("app.label.source"));
-        sourceModeBox.setButtonCell(sourceModeCell());
-        companionApiBox.setText(Messages.get(companionApiLabelKey()));
-        viewMenu.setText(Messages.get("menu.view"));
-        refreshLogMenuItem();
-        logWindow.retranslate();
-        languageCaption.setText(Messages.get("app.label.language"));
-        if (!installing.get()) {
-            installButton.setText(Messages.get("app.button.install"));
-        }
-        // The combo boxes cache their rendered strings, so they must be told the
-        // converter produced different text.
-        loaderBox.setButtonCell(loaderCell());
-        loaderVersionBox.setButtonCell(versionCell());
-        languageBox.setButtonCell(languageCell());
-        // The version rows build their own labels inside a cell factory, so their
-        // type badges keep the language they were created in. refresh() re-runs
-        // updateItem on the visible cells without rebuilding the list model, which
-        // keeps the selection and the scroll position intact.
-        versionList.refresh();
-        refreshStaticText();
-    }
-
-    /** Re-renders text that depends on the current selection rather than a key. */
-    private void refreshStaticText() {
+    private void onDirectoryChanged() {
+        updateDirectoryPreview();
         updatePlanSummary();
-        if (statusTextKey == null) {
-            statusLabel.setText(Messages.get("status.ready"));
-        } else {
-            // Re-render the last status in the new language. Without this a window
-            // that has already said something keeps the old locale in one corner,
-            // which is the first thing a user notices when switching languages.
-            statusLabel.setText(Messages.get(statusTextKey, statusTextArgs));
+        if (!suppressDirectoryPersist) {
+            directoryDebounce.playFromStart();
         }
     }
 
-    private ListCell<LoaderId> loaderCell() {
-        return new ListCell<>() {
-            @Override
-            protected void updateItem(LoaderId item, boolean empty) {
-                super.updateItem(item, empty);
-                setText(empty || item == null ? null : item.displayName());
-            }
-        };
+    private void flushDirectoryChange() {
+        directoryDebounce.stop();
+        persistDirectoryIfValid();
+        refreshInstalledVersions();
     }
 
-    private ListCell<LoaderVersion> versionCell() {
-        return new ListCell<>() {
-            @Override
-            protected void updateItem(LoaderVersion item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) {
-                    setText(null);
-                    return;
-                }
-                setText(item.stable()
-                        ? item.version()
-                        : item.version() + " " + Messages.get("app.label.testBuild"));
+    private void persistDirectoryIfValid() {
+        if (config != null && !suppressDirectoryPersist) {
+            String raw = directoryField.getText();
+            if (raw != null && !raw.isBlank()) {
+                config.set(UserConfig.KEY_GAME_DIR, raw.trim());
             }
-        };
+        }
     }
-
-    private ListCell<String> languageCell() {
-        return new ListCell<>() {
-            @Override
-            protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                setText(empty || item == null ? null : languageLabel(item));
-            }
-        };
-    }
-
-    // ------------------------------------------------------------- behaviour
 
     private void chooseDirectory() {
         DirectoryChooser chooser = new DirectoryChooser();
         chooser.setTitle(Messages.get("app.dialog.chooseDirectory"));
         Path current = pathOf(directoryField.getText());
-        if (current != null && Files.isDirectory(current)) {
+        if (current != null && java.nio.file.Files.isDirectory(current)) {
             chooser.setInitialDirectory(current.toFile());
         }
-        Stage stage = stageOf();
-        var chosen = chooser.showDialog(stage);
+        File chosen = chooser.showDialog(ownerWindow());
         if (chosen != null) {
-            directoryField.setText(chosen.getAbsolutePath());
+            directoryField.setText(chosen.toPath().toAbsolutePath().normalize().toString());
+            flushDirectoryChange();
         }
     }
 
-    private void loadVersions() {
-        if (installing.get()) {
+    private Path resolvedGameDirectory() {
+        Path raw = pathOf(directoryField.getText());
+        return GameDirectory.resolveTargetRoot(raw, autoDotMinecraftBox.isSelected());
+    }
+
+    private void updateDirectoryPreview() {
+        Path resolved = resolvedGameDirectory();
+        if (resolved == null) {
+            resolvedRootLabel.setText(Messages.get("app.label.resolvedRoot.empty"));
+            resolvedRootTooltip.setText("");
+        } else {
+            String pathText = resolved.toString();
+            resolvedRootLabel.setText(Messages.get("app.label.resolvedRoot", pathText));
+            resolvedRootTooltip.setText(pathText);
+        }
+        openDirButton.setDisable(resolved == null);
+
+        int count = installedVersions.size();
+        installedCountLabel.setText(count == 0
+                ? Messages.get("app.label.installedVersions.none")
+                : Messages.get("app.label.installedVersions", count));
+    }
+
+    private void refreshInstalledVersions() {
+        Path resolved = resolvedGameDirectory();
+        long gen = installedScanGen.incrementAndGet();
+        if (resolved == null) {
+            installedVersions = Set.of();
+            updateDirectoryPreview();
+            versionList.refresh();
             return;
         }
-        refreshButton.setDisable(true);
-        setStatusKey("status.fetchingVersions");
-        // The tabs filter locally, so the manifest is always fetched in full.
-        // Fetching only releases and then asking an in-memory list for snapshots
-        // would show empty tabs that look like a data problem.
-        boolean mirror = prefersMirrorMetadata();
-        background(() -> service.listMinecraftVersions(true, mirror), versions -> {
-            allVersions = versions;
-            applyFilter();
-            refreshButton.setDisable(false);
-            setStatusKey("status.fetchedVersions", versions.size());
-            if (!versions.isEmpty() && versionList.getSelectionModel().isEmpty()) {
-                // Preselect the newest release shown, not simply the first row: with
-                // snapshots filtered out the first row already is the newest release,
-                // but a user who typed a filter has narrowed the list deliberately, so
-                // selecting row one keeps their intent.
-                versionList.getSelectionModel().selectFirst();
-            }
-        }, error -> {
-            refreshButton.setDisable(false);
-            setStatusKey("status.fetchVersionsFailed");
-            showError(Messages.get("status.fetchVersionsFailed"), error);
-            // A dead manifest must not leave an empty list that looks like "no
-            // versions exist"; say so in the log.
-            logThroughLogger("status.manifestUnreadable", error.describe());
+        worker.submit(() -> {
+            Set<String> found = Set.copyOf(GameDirectory.listInstalledVersions(resolved));
+            Platform.runLater(() -> {
+                if (gen != installedScanGen.get()) {
+                    return;
+                }
+                installedVersions = found;
+                updateDirectoryPreview();
+                versionList.refresh();
+            });
         });
     }
 
-    /**
-     * Rebuilds the visible version list from the search box and the active tab.
-     *
-     * <p>The search box and the tab are ANDed: typing {@code 1.20} inside the
-     * snapshot tab lists snapshots whose id contains that text. Doing the
-     * opposite (search across every group, ignore the tab) would make the tab
-     * look broken.
-     */
+    private void loadVersions() {
+        long gen = versionLoadGen.incrementAndGet();
+        refreshButton.setDisable(true);
+        setStatusKey("status.fetchingVersions");
+        boolean mirror = sourceModeBox.getValue() == null
+                || sourceModeBox.getValue().prefersMirrorMetadata();
+        background(() -> service.listMinecraftVersions(true, mirror), versions -> {
+            if (gen != versionLoadGen.get()) {
+                return;
+            }
+            allVersions.clear();
+            allVersions.addAll(versions);
+            updateCategoryCounts();
+            applyFilter();
+            if (versionList.getSelectionModel().getSelectedItem() == null
+                    && !versionList.getItems().isEmpty()) {
+                versionList.getSelectionModel().selectFirst();
+            }
+            setStatusKey("status.fetchedVersions", versions.size());
+            refreshButton.setDisable(activeRun.get());
+        }, error -> {
+            if (gen != versionLoadGen.get()) {
+                return;
+            }
+            refreshButton.setDisable(activeRun.get());
+            setStatusKey("status.fetchVersionsFailed");
+            logThroughLogger("status.manifestUnreadable", error.describe(Messages.ENGLISH));
+            UiDialogs.showAppError(
+                    ownerWindow(),
+                    Messages.get("dialog.error.title"),
+                    Messages.get("status.fetchVersionsFailed"),
+                    error);
+        });
+    }
+
+    private void selectCategory(VersionCategory category) {
+        activeCategory = category;
+        applyFilter();
+    }
+
     private void applyFilter() {
-        String needle = filterField.getText() == null
-                ? "" : filterField.getText().trim().toLowerCase(Locale.ROOT);
-        VersionCategory category = selectedCategory();
+        String query = filterField.getText() == null
+                ? ""
+                : filterField.getText().trim().toLowerCase(Locale.ROOT);
+        MinecraftVersion previouslySelected = versionList.getSelectionModel().getSelectedItem();
+
         List<MinecraftVersion> filtered = new ArrayList<>();
         for (MinecraftVersion version : allVersions) {
-            if (!category.accepts(version, isAprilFools(version))) {
+            if (!activeCategory.accepts(version, isAprilFools(version))) {
                 continue;
             }
-            if (!needle.isEmpty()
-                    && !version.id().toLowerCase(Locale.ROOT).contains(needle)) {
+            if (!query.isEmpty() && !version.id().toLowerCase(Locale.ROOT).contains(query)) {
                 continue;
             }
             filtered.add(version);
         }
-        MinecraftVersion selected = versionList.getSelectionModel().getSelectedItem();
-        versionList.setItems(FXCollections.observableArrayList(filtered));
-        if (selected != null && filtered.contains(selected)) {
-            versionList.getSelectionModel().select(selected);
+        restoringSelection = true;
+        MinecraftVersion nextSelection = null;
+        try {
+            versionList.setItems(FXCollections.observableArrayList(filtered));
+            versionCountLabel.setText(Messages.get("app.label.versionCount", filtered.size()));
+
+            if (previouslySelected != null && filtered.contains(previouslySelected)) {
+                versionList.getSelectionModel().select(previouslySelected);
+                nextSelection = previouslySelected;
+            } else if (!filtered.isEmpty()) {
+                versionList.getSelectionModel().selectFirst();
+                nextSelection = versionList.getSelectionModel().getSelectedItem();
+            }
+        } finally {
+            restoringSelection = false;
         }
-        updateCategoryCounts();
+
+        String nextId = nextSelection == null ? null : nextSelection.id();
+        if (!java.util.Objects.equals(nextId, lastSelectedVersionId)) {
+            onVersionSelected(nextSelection);
+        }
     }
 
-    /**
-     * Writes each tab's caption with the number of versions it would show.
-     *
-     * <p>The counts ignore the search box on purpose: a tab reading "Snapshots
-     * (0)" because of a stray search term looks like the data disappeared.
-     */
     private void updateCategoryCounts() {
-        if (categoryTabs.isEmpty()) {
-            return;
-        }
-        int[] counts = new int[VersionCategory.values().length];
+        java.util.Arrays.fill(categoryCounts, 0);
         for (MinecraftVersion version : allVersions) {
-            // classify() already puts April Fools' releases in their own group,
-            // so the snapshots tab correctly excludes them.
-            counts[VersionCategory.classify(version, isAprilFools(version)).ordinal()]++;
-            counts[VersionCategory.ALL.ordinal()]++;
+            categoryCounts[VersionCategory.classify(version, isAprilFools(version)).ordinal()]++;
+            categoryCounts[VersionCategory.ALL.ordinal()]++;
         }
-        for (ToggleButton tab : categoryTabs) {
-            VersionCategory category = (VersionCategory) tab.getUserData();
-            String label = category.displayName();
-            int count = Math.max(0, counts[category.ordinal()]);
-            tab.setText(label + " (" + count + ")");
+        for (var entry : categoryTabs.entrySet()) {
+            VersionCategory cat = entry.getKey();
+            int count = categoryCounts[cat.ordinal()];
+            entry.getValue().setText(count > 0
+                    ? cat.displayName() + " (" + count + ")"
+                    : cat.displayName());
         }
     }
 
-    private static boolean isAprilFools(MinecraftVersion version) {
-        return io.github.mcxz.app.metadata.AprilFools.isAprilFools(version.id());
+    private void updateClearSearchVisibility() {
+        boolean hasText = filterField.getText() != null && !filterField.getText().isEmpty();
+        clearSearchButton.setVisible(hasText);
+        clearSearchButton.setManaged(hasText);
     }
 
     private void onVersionSelected(MinecraftVersion version) {
-        currentPlan = null;
-        updatePlanSummary();
+        lastSelectedVersionId = version == null ? null : version.id();
         if (version == null) {
+            loaderLoadGen.incrementAndGet();
+            companionGen.incrementAndGet();
             loaderVersionBox.setItems(FXCollections.observableArrayList());
             loaderVersionBox.setDisable(true);
             hideCompanionApi();
+            updatePlanSummary();
             return;
         }
-        onLoaderSelected(loaderBox.getSelectionModel().getSelectedItem());
+        onLoaderSelected(selectedLoader());
     }
 
     private void onLoaderSelected(LoaderId loader) {
-        currentPlan = null;
-        updatePlanSummary();
         MinecraftVersion mc = versionList.getSelectionModel().getSelectedItem();
-        if (loader == null || mc == null || !loader.isModLoader()) {
+        if (mc == null || loader == null) {
             loaderVersionBox.setItems(FXCollections.observableArrayList());
             loaderVersionBox.setDisable(true);
             hideCompanionApi();
+            updatePlanSummary();
             return;
         }
+        if (!loader.isModLoader()) {
+            loaderLoadGen.incrementAndGet();
+            companionGen.incrementAndGet();
+            loaderVersionBox.setItems(FXCollections.observableArrayList());
+            loaderVersionBox.setDisable(true);
+            hideCompanionApi();
+            updatePlanSummary();
+            return;
+        }
+
+        long gen = loaderLoadGen.incrementAndGet();
         loaderVersionBox.setDisable(true);
         loaderVersionBox.setItems(FXCollections.observableArrayList());
         hideCompanionApi();
+        updatePlanSummary();
         setStatusKey("status.fetchingLoaderVersions", loader.displayName());
-        String versionId = mc.id();
-        background(() -> service.listLoaderVersions(loader, versionId), versions -> {
+
+        String mcId = mc.id();
+        background(() -> service.listLoaderVersions(loader, mcId), versions -> {
+            if (gen != loaderLoadGen.get()) {
+                return;
+            }
             loaderVersionBox.setItems(FXCollections.observableArrayList(versions));
-            loaderVersionBox.setDisable(versions.isEmpty());
+            loaderVersionBox.setDisable(activeRun.get() || versions.isEmpty());
             if (!versions.isEmpty()) {
                 loaderVersionBox.getSelectionModel().selectFirst();
-                refreshCompanionApi(loader, versionId);
-            }
-            if (versions.isEmpty()) {
-                setStatusKey("status.loaderUnsupported", loader.displayName(), versionId);
+                refreshCompanionApi(loader, mcId);
+                setStatusKey("status.fetchedLoaderVersions", versions.size(), loader.displayName());
             } else {
-                setStatusKey("status.fetchedLoaderVersions",
-                        versions.size(), loader.displayName());
+                setStatusKey("status.loaderUnsupported", loader.displayName(), mcId);
             }
+            updatePlanSummary();
         }, error -> {
+            if (gen != loaderLoadGen.get()) {
+                return;
+            }
+            hideCompanionApi();
             setStatusKey("status.loaderFetchFailed", loader.displayName());
-            logThroughLogger("status.loaderMetadataUnavailable", error.describe());
+            logThroughLogger("status.loaderMetadataUnavailable", error.describe(Messages.ENGLISH));
+            updatePlanSummary();
         });
     }
 
-    /**
-     * The checkbox caption names the artifact, so it differs per loader rather than
-     * saying "install the API for the loader".
-     */
-    private String companionApiLabelKey() {
-        LoaderId loader = loaderBox.getSelectionModel().getSelectedItem();
-        return loader == LoaderId.QUILT
-                ? "app.label.companionApi.quilt"
-                : "app.label.companionApi.fabric";
+    private void refreshCompanionApi(LoaderId loader, String minecraftVersion) {
+        long gen = companionGen.incrementAndGet();
+        background(() -> service.hasCompanionApi(loader, minecraftVersion), available -> {
+            if (gen != companionGen.get()) {
+                return;
+            }
+            companionApiBox.setText(Messages.get(companionApiLabelKey()));
+            companionApiBox.setVisible(available);
+            companionApiBox.setManaged(available);
+            companionApiBox.setSelected(available);
+            updateCompanionApiHint();
+        }, error -> {
+            if (gen == companionGen.get()) {
+                hideCompanionApi();
+            }
+        });
     }
 
-    /**
-     * Hides the companion API checkbox and clears its state.
-     *
-     * <p>Hidden rather than disabled: a permanently greyed-out box invites the user to
-     * wonder what would enable it, while the answer is "nothing on this combination".
-     */
     private void hideCompanionApi() {
         companionApiBox.setVisible(false);
         companionApiBox.setManaged(false);
         companionApiBox.setSelected(false);
+        companionApiHintLabel.setVisible(false);
+        companionApiHintLabel.setManaged(false);
     }
 
-    /**
-     * Shows the companion API checkbox when the chosen loader publishes one for that
-     * game version, and hides it otherwise.
-     *
-     * <p>The lookup goes to the network, so it runs off the FX thread like every other
-     * metadata read; a failure just leaves the box hidden instead of surfacing an error,
-     * because this is an optional extra rather than part of the install the user asked
-     * for.
-     */
-    private void refreshCompanionApi(LoaderId loader, String minecraftVersion) {
-        background(() -> service.hasCompanionApi(loader, minecraftVersion), available -> {
-            companionApiBox.setText(Messages.get(companionApiLabelKey()));
-            companionApiBox.setVisible(available);
-            companionApiBox.setManaged(available);
-            if (available) {
-                companionApiBox.setSelected(true);
-            } else {
-                companionApiBox.setSelected(false);
-            }
-            updatePlanSummary();
-        }, error -> hideCompanionApi());
+    private void updateCompanionApiHint() {
+        boolean show = companionApiBox.isVisible() && companionApiBox.isSelected();
+        companionApiHintLabel.setVisible(show);
+        companionApiHintLabel.setManaged(show);
+        if (show) {
+            String folder = versionIsolationBox.isSelected()
+                    ? "versions/<id>/mods/"
+                    : "mods/";
+            companionApiHintLabel.setText(Messages.get("app.summary.companionApi.dir", folder));
+        }
+    }
+
+    private String companionApiLabelKey() {
+        return selectedLoader() == LoaderId.QUILT
+                ? "app.label.companionApi.quilt"
+                : "app.label.companionApi.fabric";
+    }
+
+    private LoaderId selectedLoader() {
+        Toggle selected = loaderGroup.getSelectedToggle();
+        return selected == null ? LoaderId.VANILLA : (LoaderId) selected.getUserData();
     }
 
     private void updatePlanSummary() {
         MinecraftVersion mc = versionList.getSelectionModel().getSelectedItem();
-        LoaderId loader = loaderBox.getSelectionModel().getSelectedItem();
-        // The button is the cancel button while an install runs; its state is
-        // owned by the install flow, not by the form.
-        boolean lockButton = !installing.get();
+        LoaderId loader = selectedLoader();
+        Path resolved = resolvedGameDirectory();
+
+        summaryDirValLabel.setText(resolved == null ? "-" : resolved.toString());
+        summaryIsoValLabel.setText(versionIsolationBox.isSelected()
+                ? Messages.get("app.summary.isolation.on")
+                : Messages.get("app.summary.isolation.off"));
+
+        SourceMode mode = sourceModeBox.getValue() == null ? SourceMode.AUTO : sourceModeBox.getValue();
+        String sourceHint = switch (mode) {
+            case AUTO -> Messages.get("app.summary.sourceHint.auto");
+            case OFFICIAL_FIRST -> Messages.get("app.summary.sourceHint.official");
+            case MIRROR_FIRST -> Messages.get("app.summary.sourceHint.mirror");
+        };
+        summarySourceValLabel.setText(mode.displayName() + " \u2014 " + sourceHint);
+
         if (mc == null) {
-            planLabel.setText(Messages.get("status.chooseVersion"));
-            if (lockButton) {
-                installButton.setDisable(true);
-            }
+            summaryVersionValLabel.setText(Messages.get("status.chooseVersion"));
+            installButton.setDisable(true);
             return;
         }
-        if (loader != null && loader.isModLoader()) {
+
+        if (loader.isModLoader()) {
             LoaderVersion lv = loaderVersionBox.getSelectionModel().getSelectedItem();
             if (lv == null) {
-                planLabel.setText(
-                        Messages.get("status.waitingForLoaderVersion", loader.displayName()));
-                if (lockButton) {
-                    installButton.setDisable(true);
-                }
+                summaryVersionValLabel.setText(
+                        mc.id() + " (" + Messages.get("status.waitingForLoaderVersion", loader.displayName()) + ")");
+                installButton.setDisable(true);
                 return;
             }
-            planLabel.setText(Messages.get("status.plan.willInstall",
-                    mc.id() + " + " + loader.displayName() + " " + lv.version()));
+            summaryVersionValLabel.setText(mc.id() + " + " + loader.displayName() + " " + lv.version());
         } else {
-            planLabel.setText(Messages.get("status.plan.willInstallVanilla", mc.id()));
+            summaryVersionValLabel.setText(mc.id() + " (" + loader.displayName() + ")");
         }
-        if (lockButton) {
+
+        if (!activeRun.get()) {
             installButton.setDisable(false);
         }
     }
 
     private void onInstall() {
-        if (installing.get()) {
+        if (activeRun.get()) {
+            cancelRunningWork();
+            return;
+        }
+        flushDirectoryChange();
+        Path resolvedDir = resolvedGameDirectory();
+        if (resolvedDir == null) {
+            UiDialogs.showDirectoryUnavailable(ownerWindow());
             return;
         }
         MinecraftVersion mc = versionList.getSelectionModel().getSelectedItem();
-        LoaderId loader = loaderBox.getSelectionModel().getSelectedItem();
-        if (mc == null || loader == null) {
+        if (mc == null) {
             return;
         }
-        Path directory = pathOf(directoryField.getText());
-        if (directory == null) {
-            showMessage(Alert.AlertType.WARNING,
-                    Messages.get("dialog.noDirectory.title"),
-                    Messages.get("dialog.noDirectory.body"));
-            return;
-        }
+        LoaderId loader = selectedLoader();
         String loaderVersion = null;
         if (loader.isModLoader()) {
             LoaderVersion chosen = loaderVersionBox.getSelectionModel().getSelectedItem();
@@ -970,227 +1123,388 @@ public final class MainController {
             loaderVersion = chosen.version();
         }
 
-        boolean mirror = prefersMirrorMetadata();
+        boolean mirror = sourceModeBox.getValue() == null
+                || sourceModeBox.getValue().prefersMirrorMetadata();
+        boolean includeApi = companionApiBox.isVisible() && companionApiBox.isSelected();
+        LoaderOptions options = new LoaderOptions(includeApi, versionIsolationBox.isSelected());
+
+        cancelRequested.set(false);
+        pendingProgress.set(null);
+        setBusy(true);
+        configureInstallButtonAsCancel(true);
+        progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+        stepLabel.setText("");
+        setStatusKey("status.planning");
+
+        long gen = planGen.incrementAndGet();
         String mcId = mc.id();
         String finalLoaderVersion = loaderVersion;
-        // Only asked for when the box is actually on screen; a hidden box keeps its
-        // remembered state, and honouring that would install a mod the user cannot see
-        // in the summary.
-        boolean includeApi = companionApiBox.isVisible() && companionApiBox.isSelected();
-        var options = new io.github.mcxz.app.loader.LoaderOptions(includeApi);
-        setBusy(true);
-        setStatusKey("status.planning");
-        progressBar.setProgress(0);
-        logThroughLogger("status.installStarting", mcId, loader.displayName()
-                + (loaderVersion == null ? "" : " " + loaderVersion));
+        logThroughLogger("status.installStarting", mcId,
+                loader.id() + (finalLoaderVersion == null ? "" : " " + finalLoaderVersion));
 
-        background(() -> service.plan(directory, mcId, loader, finalLoaderVersion, mirror, options),
-                planned -> confirmAndInstall(planned), error -> {
+        background(
+                () -> service.plan(resolvedDir, mcId, loader, finalLoaderVersion, mirror, options),
+                planned -> {
+                    if (gen != planGen.get() || cancelRequested.get()) {
+                        finishCancelledState();
+                        return;
+                    }
+                    confirmAndInstall(planned, includeApi);
+                },
+                error -> {
+                    if (gen != planGen.get() || cancelRequested.get()) {
+                        finishCancelledState();
+                        return;
+                    }
+                    pendingProgress.set(null);
                     setBusy(false);
+                    configureInstallButtonAsCancel(false);
+                    progressBar.setProgress(0);
+                    stepLabel.setText("");
                     setStatusKey("status.planFailed");
-                    showError(Messages.get("dialog.planFailed.title"), error);
+                    UiDialogs.showAppError(
+                            ownerWindow(),
+                            Messages.get("dialog.planFailed.title"),
+                            Messages.get("dialog.planFailed.body"),
+                            error);
                 });
     }
 
-    private void confirmAndInstall(InstallPlanner.Planned planned) {
+    private void confirmAndInstall(InstallPlanner.Planned planned, boolean includeApi) {
         InstallPlan plan = planned.plan();
-        String size = InstallProgress.formatBytes(plan.totalDownloadBytes());
-        StringBuilder message = new StringBuilder();
-        message.append(Messages.get("dialog.confirm.version")).append(' ')
-                .append(plan.versionId()).append('\n')
-                .append(Messages.get("dialog.confirm.directory")).append(' ')
-                .append(plan.gameDirectory()).append('\n')
-                .append(Messages.get("dialog.confirm.download")).append(' ')
-                .append(size).append(" \u00b7 ")
-                .append(Messages.get("dialog.confirm.files", plan.files().size())).append('\n');
-        if (plan.loader().isModLoader()) {
-            message.append(Messages.get("dialog.confirm.loader")).append(' ')
-                    .append(plan.loader().displayName())
-                    .append(' ').append(plan.loaderVersion()).append('\n');
-        }
-        plan.files().stream()
-                .filter(file -> file.relativePath().startsWith("mods/"))
+        boolean exists = MinecraftLayout.hasExistingVersion(plan.gameDirectory(), plan.versionId());
+        String companionLabel = plan.files().stream()
+                .filter(f -> f.relativePath().startsWith("mods/") || f.relativePath().contains("/mods/"))
+                .map(ManagedFile::fileName)
                 .findFirst()
-                .ifPresent(file -> message.append(Messages.get("dialog.confirm.companionApi"))
-                        .append(' ').append(file.fileName()).append('\n'));
-        appendWarnings(message, planned.warnings());
-        message.append('\n').append(Messages.get("dialog.confirm.question"));
+                .orElse(null);
 
-        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, message.toString(),
-                ButtonType.OK, ButtonType.CANCEL);
-        confirm.setTitle(Messages.get("dialog.confirm.title"));
-        confirm.setHeaderText(Messages.get("dialog.confirm.header", plan.versionId()));
-        confirm.initOwner(stageOf());
-        var answer = confirm.showAndWait();
-        if (answer.isEmpty() || answer.get() != ButtonType.OK) {
+        if (!UiDialogs.confirmInstall(
+                ownerWindow(),
+                plan,
+                planned.warnings(),
+                exists,
+                includeApi,
+                companionLabel)) {
+            pendingProgress.set(null);
             setBusy(false);
-            setStatusKey("status.cancelled");
+            configureInstallButtonAsCancel(false);
+            progressBar.setProgress(0);
+            stepLabel.setText("");
+            setStatusKey("status.ready");
             return;
         }
+        startInstall(plan, planned.warnings());
+    }
 
-        currentPlan = plan;
+    private void startInstall(InstallPlan plan, List<Note> warnings) {
         cancelRequested.set(false);
-        startInstall(plan);
-    }
-
-    private void appendWarnings(StringBuilder message, List<Note> warnings) {
-        if (warnings.isEmpty()) {
-            return;
-        }
-        message.append('\n').append(Messages.get("dialog.confirm.warnings")).append('\n');
-        for (Note warning : warnings) {
-            message.append("  \u00b7 ").append(warning.describe()).append('\n');
-        }
-    }
-
-    private void startInstall(InstallPlan plan) {
+        configureInstallButtonAsCancel(true);
         setStatusKey("status.downloadStarting");
         progressBar.setProgress(0);
-        Platform.runLater(() -> installButton.setText(Messages.get("app.button.cancel")));
-        installButton.setDisable(false);
-        installButton.setOnAction(event -> {
-            if (installing.get()) {
-                cancelRequested.set(true);
-                setStatusKey("status.cancelling");
-                logThroughLogger("status.cancelRequested");
-            }
-        });
+        stepLabel.setText("");
 
-        Consumer<InstallProgress> progress = this::postProgress;
-        backgroundInstall(plan, progress);
-    }
-
-    private void backgroundInstall(InstallPlan plan, Consumer<InstallProgress> progress) {
         worker.submit(() -> {
             Installer.Outcome outcome;
             try {
-                outcome = service.install(plan, progress, cancelRequested);
+                outcome = service.install(plan, this::postProgress, cancelRequested);
             } catch (RuntimeException e) {
-                // A bug must not leave the window stuck in "installing" state.
-                String detail = e.getClass().getSimpleName()
-                        + (e.getMessage() == null ? "" : ": " + e.getMessage());
-                outcome = new Installer.Outcome(false, plan.gameDirectory(), List.of(),
-                        new AppError(io.github.mcxz.app.domain.ErrorType.INTERNAL_ERROR,
-                                "err.internal", detail, e), 0);
+                AppError err = internalError(e);
+                context.logger().error("[INTERNAL_ERROR] Unhandled failure during install", e);
+                outcome = new Installer.Outcome(false, plan.gameDirectory(), warnings, err, 0);
             }
             Installer.Outcome finalOutcome = outcome;
-            Platform.runLater(() -> onInstallFinished(finalOutcome));
+            Platform.runLater(() -> onInstallFinished(plan, finalOutcome));
         });
     }
 
-    private void onInstallFinished(Installer.Outcome outcome) {
-        installing.set(false);
+    private void cancelRunningWork() {
+        cancelRequested.set(true);
+        installButton.setDisable(true);
+        installButton.setText(Messages.get("app.button.cancelling"));
+        setStatusKey("status.cancelling");
+        logThroughLogger("status.cancelRequested");
+    }
+
+    private void finishCancelledState() {
+        pendingProgress.set(null);
         setBusy(false);
-        installButton.setText(Messages.get("app.button.install"));
-        installButton.setOnAction(event -> onInstall());
-        updatePlanSummary();
+        configureInstallButtonAsCancel(false);
+        progressBar.setProgress(0);
+        stepLabel.setText("");
+        setStatusKey("status.cancelled");
+    }
+
+    private void onInstallFinished(InstallPlan plan, Installer.Outcome outcome) {
+        pendingProgress.set(null);
+        setBusy(false);
+        configureInstallButtonAsCancel(false);
 
         if (outcome.ok()) {
             progressBar.setProgress(1);
+            stepLabel.setText("");
             setStatusKey("status.done");
-            StringBuilder message = new StringBuilder();
-            message.append(Messages.get("dialog.done.body",
-                            currentPlan == null ? "" : currentPlan.versionId()))
-                    .append('\n')
-                    .append(Messages.get("dialog.done.directory")).append(' ')
-                    .append(outcome.gameDirectory()).append('\n')
-                    .append(Messages.get("dialog.done.files", outcome.installedFiles()))
-                    .append("\n\n")
-                    .append(Messages.get("dialog.done.hint"));
-            if (!outcome.warnings().isEmpty()) {
-                message.append("\n\n").append(Messages.get("dialog.done.warnings"));
-                for (Note warning : outcome.warnings()) {
-                    message.append("\n  \u00b7 ").append(warning.describe());
-                }
-            }
-            logThroughLogger("status.done");
-            showMessage(Alert.AlertType.INFORMATION,
-                    Messages.get("dialog.done.title"), message.toString());
+            refreshInstalledVersions();
+            UiDialogs.showInstallComplete(
+                    ownerWindow(),
+                    plan.versionId(),
+                    outcome.gameDirectory(),
+                    outcome.installedFiles(),
+                    outcome.warnings());
+            return;
+        }
+
+        progressBar.setProgress(0);
+        stepLabel.setText("");
+        AppError error = outcome.error();
+        if (error != null && error.type() == ErrorType.CANCELLED) {
+            setStatusKey("status.cancelled");
+            return;
+        }
+        setStatusKey("status.failed");
+        if (error != null) {
+            logAppError(error);
+            UiDialogs.showAppError(
+                    ownerWindow(),
+                    Messages.get("dialog.error.title"),
+                    Messages.get("dialog.error.title"),
+                    error);
         } else {
-            progressBar.setProgress(0);
-            AppError error = outcome.error();
-            if (error != null
-                    && error.type() == io.github.mcxz.app.domain.ErrorType.CANCELLED) {
-                setStatusKey("status.cancelled");
-                logThroughLogger("status.cancelled");
-                return;
-            }
-            setStatusKey("status.failed");
-            showError(Messages.get("dialog.error.title"), error);
+            UiDialogs.showError(
+                    ownerWindow(),
+                    Messages.get("dialog.error.title"),
+                    null,
+                    Messages.get("err.unknown"),
+                    null);
         }
     }
 
-    /** Publishes a progress snapshot, coalescing repaints. */
     private void postProgress(InstallProgress progress) {
-        // At most ~20 repaints per second: a byte counter fires far more often
-        // than the eye can follow, and the FX thread has to stay responsive.
-        long now = System.nanoTime();
-        boolean important = progress.phase().isTerminal();
-        if (!important && now - lastProgressPaint < 50_000_000L) {
-            return;
+        pendingProgress.set(progress);
+        if (progressScheduled.compareAndSet(false, true)) {
+            Platform.runLater(() -> {
+                progressScheduled.set(false);
+                InstallProgress latest = pendingProgress.getAndSet(null);
+                if (latest != null && activeRun.get()) {
+                    paintProgress(latest);
+                }
+            });
         }
-        lastProgressPaint = now;
-        Platform.runLater(() -> paintProgress(progress));
     }
 
     private void paintProgress(InstallProgress progress) {
-        progressBar.setProgress(progress.fraction());
-        setStatus(progress.summaryLine());
-        if (!progress.currentStep().isEmpty()) {
-            planLabel.setText(progress.currentStep());
+        InstallProgress.Phase phase = progress.phase();
+        if (phase == InstallProgress.Phase.PLANNING
+                || phase == InstallProgress.Phase.POST_PROCESSING
+                || phase == InstallProgress.Phase.VERIFYING) {
+            progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+            statusLabel.setText(phase.label());
+        } else {
+            progressBar.setProgress(progress.fraction());
+            statusLabel.setText(progress.summaryLine());
+        }
+
+        String step = progress.currentStep();
+        if (step != null && !step.isBlank()) {
+            stepLabel.setText(step);
+            return;
+        }
+        if (phase == InstallProgress.Phase.DOWNLOADING && progress.filesTotal() > 0) {
+            String countText = progress.filesDone() + "/" + progress.filesTotal();
+            String file = progress.currentFile();
+            stepLabel.setText(file == null || file.isBlank()
+                    ? countText
+                    : countText + " \u00b7 " + file);
+            return;
+        }
+        stepLabel.setText(progress.currentFile() == null ? "" : progress.currentFile());
+    }
+
+    private void setBusy(boolean busy) {
+        activeRun.set(busy);
+        directoryField.setDisable(busy);
+        browseButton.setDisable(busy);
+        autoDotMinecraftBox.setDisable(busy);
+        versionIsolationBox.setDisable(busy);
+        versionList.setDisable(busy);
+        for (RadioButton rb : loaderRadios.values()) {
+            rb.setDisable(busy);
+        }
+        for (ToggleButton tab : categoryTabs.values()) {
+            tab.setDisable(busy);
+        }
+        loaderVersionBox.setDisable(busy || !selectedLoader().isModLoader() || loaderVersionBox.getItems().isEmpty());
+        refreshButton.setDisable(busy);
+        filterField.setDisable(busy);
+        clearSearchButton.setDisable(busy);
+        sourceModeBox.setDisable(busy);
+        companionApiBox.setDisable(busy);
+        languageBox.setDisable(busy);
+        if (!busy) {
+            updatePlanSummary();
         }
     }
 
-    // --------------------------------------------------------------- helpers
+    private void configureInstallButtonAsCancel(boolean cancelMode) {
+        installButton.getStyleClass().removeAll("button-primary", "button-cancel");
+        if (cancelMode) {
+            installButton.getStyleClass().add("button-cancel");
+            installButton.setDisable(false);
+            installButton.setText(Messages.get("app.button.cancel"));
+        } else {
+            installButton.getStyleClass().add("button-primary");
+            installButton.setText(Messages.get("app.button.install"));
+            updatePlanSummary();
+        }
+    }
 
-    private void setBusy(boolean busy) {
-        installing.set(busy);
-        // While an install runs the button becomes the cancel button and must stay
-        // enabled, which is why it is not simply disabled with the rest.
-        installButton.setDisable(busy
-                ? false
-                : versionList.getSelectionModel().getSelectedItem() == null);
-        versionList.setDisable(busy);
-        loaderBox.setDisable(busy);
-        loaderVersionBox.setDisable(busy || !isModLoaderSelected());
-        refreshButton.setDisable(busy);
-        filterField.setDisable(busy);
-        directoryField.setDisable(busy);
-        sourceModeBox.setDisable(busy);
-        companionApiBox.setDisable(busy);
-        categoryGroup.getToggles().forEach(toggle -> {
-            if (toggle instanceof ToggleButton tab) {
-                tab.setDisable(busy);
+    private void retranslate() {
+        titleLabel.setText(Messages.get("app.title"));
+        subtitleLabel.setText(Messages.get("app.subtitle"));
+        languageCaption.setText(Messages.get("app.label.language"));
+        sourceModeLabel.setText(Messages.get("app.label.source"));
+        logButton.setText(Messages.get("app.button.logs"));
+        viewMenu.setText(Messages.get("menu.view"));
+        refreshLogMenuItem();
+        logWindow.retranslate();
+
+        directorySectionLabel.setText(Messages.get("app.section.directory"));
+        directoryTooltip.setText(Messages.get("app.prompt.gameDirectory"));
+        directoryField.setPromptText(Messages.get("app.prompt.gameDirectory"));
+        browseButton.setText(Messages.get("app.button.browse"));
+        openDirButton.setText(Messages.get("app.button.openDirectory"));
+        autoDotMinecraftBox.setText(Messages.get("app.toggle.autoDotMinecraft"));
+        versionIsolationBox.setText(Messages.get("app.toggle.versionIsolation"));
+
+        versionHeading.setText(Messages.get("app.section.version"));
+        refreshButton.setText(Messages.get("app.button.refresh"));
+        filterField.setPromptText(Messages.get("app.label.search"));
+        clearSearchButton.setText(Messages.get("app.button.clearSearch"));
+        versionCountLabel.setText(Messages.get("app.label.versionCount", versionList.getItems().size()));
+        updateCategoryCounts();
+        versionList.refresh();
+
+        loaderHeading.setText(Messages.get("app.section.loader"));
+        for (var entry : loaderRadios.entrySet()) {
+            entry.getValue().setText(entry.getKey().displayName());
+        }
+        loaderVersionLabel.setText(Messages.get("app.label.loaderVersion"));
+        companionApiBox.setText(Messages.get(companionApiLabelKey()));
+        updateCompanionApiHint();
+
+        summaryHeading.setText(Messages.get("app.section.summary"));
+        summaryVersionKeyLabel.setText(Messages.get("app.summary.targetVersion"));
+        summaryDirKeyLabel.setText(Messages.get("app.summary.targetDir"));
+        summaryIsoKeyLabel.setText(Messages.get("dialog.confirm.isolation").replace(":", "").replace("：", ""));
+        summarySourceKeyLabel.setText(Messages.get("app.label.source"));
+
+        if (!activeRun.get()) {
+            installButton.setText(Messages.get("app.button.install"));
+            if (statusTextKey != null) {
+                statusLabel.setText(Messages.get(statusTextKey, statusTextArgs));
             }
-        });
-        browseButton.setDisable(busy);
-        languageBox.setDisable(busy);
+        } else {
+            installButton.setText(cancelRequested.get()
+                    ? Messages.get("app.button.cancelling")
+                    : Messages.get("app.button.cancel"));
+        }
+
+        // Refresh ComboBox button text in place without replacing the cell instance
+        // (replacing setButtonCell on an already-selected ComboBox clears its label).
+        languageButtonCell.refresh();
+        sourceModeButtonCell.refresh();
+        loaderVersionButtonCell.refresh();
+        languageBox.setCellFactory(list -> new FormattedCell<>(this::languageLabel));
+        sourceModeBox.setCellFactory(list -> new FormattedCell<>(SourceMode::displayName));
+        loaderVersionBox.setCellFactory(list -> new FormattedCell<>(this::formatLoaderVersion));
+
+        updateDirectoryPreview();
+        updatePlanSummary();
+        updateStageTitle();
     }
 
-    private boolean isModLoaderSelected() {
-        LoaderId loader = loaderBox.getSelectionModel().getSelectedItem();
-        return loader != null && loader.isModLoader();
+    private String formatLoaderVersion(LoaderVersion item) {
+        return item.stable()
+                ? item.version()
+                : item.version() + " " + Messages.get("app.label.testBuild");
     }
 
-    private void setStatus(String text) {
-        statusTextKey = null;
-        statusTextArgs = null;
-        statusLabel.setText(text);
+    private static final class FormattedCell<T> extends ListCell<T> {
+        private final java.util.function.Function<T, String> formatter;
+
+        FormattedCell(java.util.function.Function<T, String> formatter) {
+            this.formatter = formatter;
+        }
+
+        @Override
+        protected void updateItem(T item, boolean empty) {
+            super.updateItem(item, empty);
+            setText(empty || item == null ? null : formatter.apply(item));
+        }
+
+        void refresh() {
+            T current = getItem();
+            setText(current == null || isEmpty() ? null : formatter.apply(current));
+        }
     }
 
-    /**
-     * Sets the status line from a message key so it can be re-rendered on a
-     * language switch; {@link #setStatus} is for text that is already final.
-     */
+    private void toggleLogWindow() {
+        if (logWindow.isShowing()) {
+            logWindow.hide();
+        } else {
+            logWindow.show(ownerWindow());
+        }
+        refreshLogMenuItem();
+    }
+
+    private void refreshLogMenuItem() {
+        logMenuItem.setText(Messages.get(
+                logWindow.isShowing() ? "menu.view.log.hide" : "menu.view.log.show"));
+    }
+
+    private void updateStageTitle() {
+        Window owner = ownerWindow();
+        if (owner instanceof Stage stage) {
+            stage.setTitle(Messages.get("app.title"));
+        }
+    }
+
+    private Window ownerWindow() {
+        return root.getScene() == null ? null : root.getScene().getWindow();
+    }
+
+    private String languageLabel(String tag) {
+        if (AUTO_LANGUAGE_TAG.equals(tag)) {
+            return Messages.get("language.auto");
+        }
+        return Messages.displayName(Messages.fromTag(tag));
+    }
+
     private void setStatusKey(String key, Object... args) {
         statusTextKey = key;
         statusTextArgs = args;
         statusLabel.setText(Messages.get(key, args));
     }
 
-    /** Runs {@code work} off the FX thread and hands the outcome back on it. */
+    private void logThroughLogger(String messageKey, Object... args) {
+        context.logger().info(Messages.english(messageKey, args));
+    }
+
+    private void logAppError(AppError error) {
+        String detail = (error.detail() == null || error.detail().isEmpty())
+                ? ""
+                : " \u2014 " + error.detail();
+        context.logger().error("[" + error.type() + "] " + error.describe(Messages.ENGLISH) + detail);
+    }
+
+    @FunctionalInterface
+    private interface ThrowingWork<T> {
+        T get() throws AppService.AppServiceException,
+                io.github.mcxz.app.metadata.MetadataService.MetadataFetchException;
+    }
+
     private <T> void background(
-            ThrowableSupplier<T> work,
+            ThrowingWork<T> work,
             Consumer<T> onSuccess,
             Consumer<AppError> onFailure) {
         worker.submit(() -> {
@@ -1202,93 +1516,21 @@ public final class MainController {
             } catch (io.github.mcxz.app.metadata.MetadataService.MetadataFetchException e) {
                 Platform.runLater(() -> onFailure.accept(e.error()));
             } catch (RuntimeException e) {
-                Platform.runLater(() -> onFailure.accept(internalError(e)));
-            } catch (Exception e) {
-                // Checked types other than the two above are unexpected, but a
-                // worker thread must never die silently: the window would sit on
-                // "loading" forever with no way back.
+                context.logger().error("[INTERNAL_ERROR] Background task failed", e);
                 Platform.runLater(() -> onFailure.accept(internalError(e)));
             }
         });
     }
 
     private static AppError internalError(Exception e) {
-        return new AppError(io.github.mcxz.app.domain.ErrorType.INTERNAL_ERROR,
-                "err.internal",
-                e.getClass().getSimpleName()
-                        + (e.getMessage() == null ? "" : ": " + e.getMessage()),
-                e);
+        String detail = e.getMessage() == null
+                ? e.getClass().getSimpleName()
+                : e.getClass().getSimpleName() + ": " + e.getMessage();
+        return new AppError(ErrorType.INTERNAL_ERROR, "err.internal", detail, e);
     }
 
-    @FunctionalInterface
-    private interface ThrowableSupplier<T> {
-        T get() throws Exception;
-    }
-
-    private void showError(String header, AppError error) {
-        if (error == null) {
-            showMessage(Alert.AlertType.ERROR, header, Messages.get("err.unknown"));
-            return;
-        }
-        StringBuilder detail = new StringBuilder(error.describe());
-        if (!error.detail().isEmpty()) {
-            detail.append('\n').append(error.detail());
-        }
-        if (error.isUserActionable()) {
-            detail.append("\n\n").append(Messages.get("hint.userActionable"));
-        } else if (error.isRetryable()) {
-            detail.append("\n\n").append(Messages.get("hint.retryable"));
-        }
-        // The dialog and the log must not both own a copy of this failure: the log
-        // carries the English diagnostic line, the dialog carries the translated one.
-        context.logger().error("[" + error.type() + "] " + error.describe(
-                io.github.mcxz.app.i18n.Messages.ENGLISH)
-                + (error.detail() == null || error.detail().isEmpty()
-                        ? "" : " — " + error.detail()));
-        showMessage(Alert.AlertType.ERROR, header, detail.toString());
-    }
-
-    private void showMessage(Alert.AlertType type, String header, String content) {
-        Alert alert = new Alert(type, content, ButtonType.OK);
-        alert.setTitle(header);
-        alert.setHeaderText(header);
-        alert.initOwner(stageOf());
-        alert.getDialogPane().setPrefWidth(560);
-        alert.showAndWait();
-    }
-
-    /**
-     * Receives a line from the shared logger.
-     *
-     * <p>Public because the logger is built before this class exists and the
-     * launcher hands it over afterwards. The line arrives already formatted and
-     * redacted, so it is shown verbatim — that is what makes the log window and the
-     * log file agree, which is the property the error-handling document promises.
-     *
-     * <p>Lines are buffered even while the window is closed, so opening it later
-     * shows the whole run rather than the tail after the last open.
-     */
-    public void appendLogLine(String line) {
-        logWindow.append(line);
-    }
-
-    /**
-     * Emits a localised note through the shared logger instead of into the pane.
-     *
-     * <p>The pane is a view of the log, not a second log: the documented promise is
-     * that it shows the same lines the file does, and a line written only to the pane
-     * would exist in one place and not the other. So a UI event that deserves a log
-     * entry is logged, the logger fans it out to the pane and the file together, and
-     * the wording is looked up here — which keeps the entry readable while staying in
-     * the log's own format.
-     */
-    private void logThroughLogger(String messageKey, Object... args) {
-        context.logger().info(Messages.get(messageKey, args));
-    }
-
-    private Stage stageOf() {
-        var scene = root.getScene();
-        return scene == null ? null : (Stage) scene.getWindow();
+    private static boolean isAprilFools(MinecraftVersion version) {
+        return io.github.mcxz.app.metadata.AprilFools.isAprilFools(version.id());
     }
 
     private static Path pathOf(String text) {
@@ -1296,27 +1538,16 @@ public final class MainController {
             return null;
         }
         try {
-            return Path.of(text.trim()).toAbsolutePath().normalize();
+            return Path.of(text.trim());
         } catch (java.nio.file.InvalidPathException e) {
             return null;
         }
     }
 
-    private static String labelOf(VersionType type) {
-        return switch (type) {
-            case RELEASE -> Messages.get("version.release");
-            case SNAPSHOT -> Messages.get("version.snapshot");
-            case OLD_BETA -> "Beta";
-            case OLD_ALPHA -> "Alpha";
-        };
-    }
-
-    /** Exposed for tests that want to assert the version list formatting. */
     static String describeVersion(MinecraftVersion version) {
-        return version.id() + " (" + labelOf(version.type()) + ")";
+        return version.id() + " (" + VersionListCell.typeLabel(version.type()) + ")";
     }
 
-    /** Kept so future panels can bind a list view's height to the window. */
     static ScrollPane scroll(Parent content) {
         ScrollPane pane = new ScrollPane(content);
         pane.setFitToWidth(true);

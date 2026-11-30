@@ -321,8 +321,38 @@ class VanillaFileCollectorTest {
         Optional<ManagedFile> lwjgl = find(collected.files(),
                 "libraries/org/lwjgl/lwjgl/lwjgl/2.9.0/lwjgl-2.9.0.jar");
         assertTrue(lwjgl.isPresent(), "LWJGL 2 has no URL in old metadata and must still install");
-        assertFalse(lwjgl.get().isDownloadable(),
-                "without a URL there is nothing to download from yet");
+        assertTrue(lwjgl.get().isDownloadable(),
+                "allow-listed url-less libraries must resolve to libraries.minecraft.net");
+        assertEquals("https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.0/lwjgl-2.9.0.jar",
+                lwjgl.get().urlToDownload().toString());
+    }
+
+    @Test
+    @DisplayName("libraries with a top-level url and no downloads block still collect")
+    void topLevelUrlLibraryIsCollected() throws Exception {
+        String doc = """
+                {
+                  "id": "1.12.2",
+                  "type": "release",
+                  "mainClass": "a.B",
+                  "libraries": [
+                    {
+                      "name": "net.fabricmc:tiny-mappings-parser:0.3.0",
+                      "url": "https://maven.fabricmc.net/"
+                    }
+                  ]
+                }
+                """;
+        VersionJson parsed = VersionJson.parse(doc);
+
+        var collected = collect(parsed, doc, null, WINDOWS_X64);
+
+        ManagedFile file = find(collected.files(),
+                "libraries/net/fabricmc/tiny-mappings-parser/0.3.0/tiny-mappings-parser-0.3.0.jar")
+                .orElseThrow();
+        assertTrue(file.isDownloadable());
+        assertEquals("https://maven.fabricmc.net/net/fabricmc/tiny-mappings-parser/0.3.0/tiny-mappings-parser-0.3.0.jar",
+                file.urlToDownload().toString());
     }
 
     @Test

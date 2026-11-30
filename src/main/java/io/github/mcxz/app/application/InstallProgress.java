@@ -90,6 +90,7 @@ public record InstallProgress(
 
     /** Fraction complete in {@code [0,1]}; 0 when the total is not known yet. */
     public double fraction() {
+        double raw;
         if (bytesTotal <= 0) {
             // Before the plan is built there is nothing to weigh, so fall back to
             // file counts; a determinate bar is still better than a spinner once
@@ -97,9 +98,16 @@ public record InstallProgress(
             if (filesTotal <= 0) {
                 return 0.0;
             }
-            return Math.min(1.0, (double) filesDone / (double) filesTotal);
+            raw = Math.min(1.0, (double) filesDone / (double) filesTotal);
+        } else {
+            raw = Math.max(0.0, Math.min(1.0, (double) bytesDone / (double) bytesTotal));
         }
-        return Math.max(0.0, Math.min(1.0, (double) bytesDone / (double) bytesTotal));
+        // Never report 100% during DOWNLOADING while files are still in flight
+        // (for instance when size-unknown files add bytes to the numerator).
+        if (phase == Phase.DOWNLOADING && filesTotal > 0 && filesDone < filesTotal && raw >= 0.995) {
+            return 0.99;
+        }
+        return raw;
     }
 
     /** A short human-readable line such as {@code "Downloading files 37%  1.2 GB / 3.4 GB"}. */
@@ -179,7 +187,9 @@ public record InstallProgress(
                 // A terminal task counts as fully transferred even if the last
                 // progress callback was dropped: otherwise a completed download
                 // would leave the bar permanently short of 100%.
-                done += task.state() == TaskState.SUCCEEDED ? taskTotal : taskDone;
+                done += task.state() == TaskState.SUCCEEDED
+                        ? taskTotal
+                        : Math.min(taskDone, taskTotal);
             } else {
                 done += taskDone;
             }

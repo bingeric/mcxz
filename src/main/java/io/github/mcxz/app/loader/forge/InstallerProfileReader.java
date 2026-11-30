@@ -5,13 +5,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -189,98 +184,5 @@ public final class InstallerProfileReader {
             out.write(buffer, 0, read);
         }
         return out.toByteArray();
-    }
-
-    /**
-     * Fetches a binary document by its Maven path.
-     *
-     * <p>Deliberately separate from {@link io.github.mcxz.app.loader.MetadataFetcher},
-     * which is text-only. Implementations are expected to be stateless and
-     * thread-safe.
-     */
-    @FunctionalInterface
-    public interface BinaryFetcher {
-
-        /**
-         * @param source candidate Maven roots; the implementation tries them in
-         *     order, so the provider still never names a mirror itself
-         * @param relativePath path below the Maven root
-         * @return the body, never {@code null}
-         * @throws IOException when every candidate failed
-         */
-        byte[] fetch(io.github.mcxz.app.loader.LoaderMetaSource source, String relativePath)
-                throws IOException;
-    }
-
-    /**
-     * The fetcher used when a caller does not supply one: plain {@code java.net.http}
-     * over HTTPS, with a bounded body and no redirects to other schemes.
-     *
-     * <p>The candidate roots come from the injected
-     * {@link io.github.mcxz.app.loader.LoaderMetaSource}, so this class holds no
-     * mirror knowledge of its own.
-     *
-     * @param userAgent UA header value
-     * @param connectTimeout per-candidate connect timeout
-     * @return a reusable fetcher
-     */
-    public static BinaryFetcher defaultBinaryFetcher(String userAgent, Duration connectTimeout) {
-        Objects.requireNonNull(userAgent, "userAgent");
-        Objects.requireNonNull(connectTimeout, "connectTimeout");
-        HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(connectTimeout)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
-        Duration requestTimeout = connectTimeout.multipliedBy(4);
-        return (source, relativePath) -> {
-            if (source == null) {
-                throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.noMavenSource"));
-            }
-            java.util.List<URI> endpoints = source.endpoints(relativePath);
-            if (endpoints.isEmpty()) {
-                throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.noMavenSource"));
-            }
-            IOException last = null;
-            for (URI endpoint : endpoints) {
-                if (endpoint == null || !"https".equalsIgnoreCase(endpoint.getScheme())) {
-                    last = new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.mavenSourceNotSecure", endpoint));
-                    continue;
-                }
-                try {
-                    HttpRequest request = HttpRequest.newBuilder(endpoint)
-                            .timeout(requestTimeout)
-                            .header("User-Agent", userAgent)
-                            .GET()
-                            .build();
-                    HttpResponse<byte[]> response =
-                            client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-                    int status = response.statusCode();
-                    if (status == 200) {
-                        byte[] body = response.body();
-                        if (body == null || body.length == 0) {
-                            last = new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.downloadEmpty", endpoint.getHost()));
-                            continue;
-                        }
-                        if (body.length > MAX_INSTALLER_BYTES) {
-                            last = new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.downloadTooLarge", endpoint.getHost()));
-                            continue;
-                        }
-                        return body;
-                    }
-                    last = new IOException("HTTP " + status + ": " + endpoint.getHost());
-                } catch (IOException e) {
-                    last = e;
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.downloadInterrupted", relativePath), e);
-                }
-            }
-            throw new IOException(
-                    io.github.mcxz.app.i18n.Messages.english("err.installer.downloadFailed", relativePath) + ": "
-                            + (last == null
-                                    ? io.github.mcxz.app.i18n.Messages.english("err.installer.allSourcesFailed")
-                                    : last.getMessage()),
-                    last);
-        };
     }
 }

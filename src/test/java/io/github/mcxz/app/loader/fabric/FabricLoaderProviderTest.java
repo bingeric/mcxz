@@ -148,6 +148,22 @@ class FabricLoaderProviderTest {
     }
 
     @Test
+    @DisplayName("isolated companion API lands under versions/<id>/mods/")
+    void isolatedCompanionApiUsesVersionModsDirectory() throws IOException {
+        Stub stub = stub();
+
+        LoaderProvider.LoaderAddition addition =
+                provider(stub).prepare(MC, LOADER, LoaderOptions.isolated(true));
+
+        List<ManagedFile> mods = addition.files().stream()
+                .filter(file -> file.relativePath().contains("/mods/"))
+                .toList();
+        assertEquals(1, mods.size());
+        assertEquals("versions/fabric-loader-0.16.10-1.20.1/mods/fabric-api-0.92.12+1.20.1.jar",
+                mods.get(0).relativePath());
+    }
+
+    @Test
     @DisplayName("a provider built without an API source never offers the checkbox")
     void noApiSourceMeansNoCompanionApi() throws IOException {
         Stub stub = stub();

@@ -33,7 +33,22 @@ public record InstallPlan(
         Path gameDirectory,
         List<ManagedFile> files,
         List<InstallStep> steps,
-        int requiredJavaMajor) {
+        int requiredJavaMajor,
+        boolean isolated) {
+
+    /** Backward-compatible constructor defaulting to version-isolated layout. */
+    public InstallPlan(
+            String versionId,
+            String minecraftVersion,
+            LoaderId loader,
+            String loaderVersion,
+            Path gameDirectory,
+            List<ManagedFile> files,
+            List<InstallStep> steps,
+            int requiredJavaMajor) {
+        this(versionId, minecraftVersion, loader, loaderVersion, gameDirectory,
+                files, steps, requiredJavaMajor, true);
+    }
 
     public InstallPlan {
         Objects.requireNonNull(versionId, "versionId");
@@ -96,6 +111,11 @@ public record InstallPlan(
     public sealed interface InstallStep
             permits VerifyStep, WriteTextStep, ProcessorStep, MaterializeAssetsStep {
         String describe();
+
+        /** English description used for log files, independent of the UI locale. */
+        default String describeEnglish() {
+            return describe();
+        }
     }
 
     /**
@@ -296,6 +316,11 @@ public record InstallPlan(
         public String describe() {
             return description.describe();
         }
+
+        @Override
+        public String describeEnglish() {
+            return description.render(io.github.mcxz.app.i18n.Messages.ENGLISH);
+        }
     }
 
     /** Verifies that specific files exist with the expected integrity. */
@@ -307,6 +332,12 @@ public record InstallPlan(
         @Override
         public String describe() {
             return Note.of("step.verifyCount", required.size()).describe();
+        }
+
+        @Override
+        public String describeEnglish() {
+            return Note.of("step.verifyCount", required.size())
+                    .render(io.github.mcxz.app.i18n.Messages.ENGLISH);
         }
     }
 
@@ -366,6 +397,12 @@ public record InstallPlan(
         @Override
         public String describe() {
             return Note.of("step.materializeAssets", assetIndexId, objects.size()).describe();
+        }
+
+        @Override
+        public String describeEnglish() {
+            return Note.of("step.materializeAssets", assetIndexId, objects.size())
+                    .render(io.github.mcxz.app.i18n.Messages.ENGLISH);
         }
     }
 

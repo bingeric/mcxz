@@ -4,19 +4,13 @@ import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.loader.LoaderMetaSource;
 import io.github.mcxz.app.loader.LoaderVersion;
 import io.github.mcxz.app.loader.MetadataFetcher;
-import java.io.ByteArrayInputStream;
+import io.github.mcxz.app.metadata.MavenMetadata;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import javax.xml.XMLConstants;
-import javax.xml.parsers.DocumentBuilder;
-import javax.xml.parsers.DocumentBuilderFactory;
-import org.w3c.dom.Element;
-import org.w3c.dom.NodeList;
 
 /**
  * Turns a Maven {@code maven-metadata.xml} into the list of loader builds that
@@ -141,9 +135,16 @@ public final class ForgeVersionDiscovery {
             String tail = value.substring(mc.length() + 1);
             return tail.isBlank() ? null : tail;
         }
-        // NeoForge's folded scheme. "1." is dropped from the Minecraft version, so
-        // MC 1.21.1 matches 21.1.x and MC 26.3 matches 26.3.x.y.
-        String prefix = mc.startsWith("1.") ? mc.substring(2) : mc;
+        // NeoForge's folded scheme. "1." is dropped from the Minecraft version, and
+        // two-component releases like 1.21 map to 21.0.x (while 1.21.1 maps to 21.1.x).
+        // Newer 26.x releases keep their prefix directly (26.3 -> 26.3.x.y).
+        String prefix;
+        if (mc.startsWith("1.")) {
+            String rest = mc.substring(2);
+            prefix = rest.contains(".") ? rest : rest + ".0";
+        } else {
+            prefix = mc;
+        }
         if (value.equals(prefix) || value.startsWith(prefix + ".")) {
             return value;
         }
@@ -163,30 +164,7 @@ public final class ForgeVersionDiscovery {
         if (xml == null || xml.isBlank()) {
             return List.of();
         }
-        try {
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-            factory.setXIncludeAware(false);
-            factory.setExpandEntityReferences(false);
-            DocumentBuilder builder = factory.newDocumentBuilder();
-            Element root = builder
-                    .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))
-                    .getDocumentElement();
-            NodeList nodes = root.getElementsByTagName("version");
-            List<String> versions = new ArrayList<>(nodes.getLength());
-            for (int index = 0; index < nodes.getLength(); index++) {
-                String text = nodes.item(index).getTextContent();
-                if (text != null && !text.isBlank()) {
-                    versions.add(text.trim());
-                }
-            }
-            return List.copyOf(versions);
-        } catch (IOException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.versionDiscovery.mavenXml", String.valueOf(e.getMessage())), e);
-        }
+        return MavenMetadata.parseVersions(xml, "Maven metadata");
     }
 
     /**
@@ -197,15 +175,23 @@ public final class ForgeVersionDiscovery {
      */
     static String sortKey(String version) {
         String[] parts = version.split("[.+-]");
-        StringBuilder key = new StringBuilder(parts.length * 12);
+        StringBuilder key = new StringBuilder(parts.length * 16);
         for (String part : parts) {
             String digits = leadingDigits(part);
             if (digits.isEmpty()) {
-                // Keep the text so that a suffix still produces a stable order.
-                key.append("999999999999:");
+                // Non-numeric qualifiers sort below numeric releases for stability.
+                key.append("000000000000:");
                 key.append(part);
             } else {
-                key.append(String.format(Locale.ROOT, "%012d", Long.parseLong(digits)));
+                String trimmed = stripLeadingZeros(digits);
+                if (trimmed.length() <= 12) {
+                    key.append("1:");
+                    key.append("0".repeat(12 - trimmed.length())).append(trimmed);
+                } else {
+                    // Arbitrary-length numeric segments: prefix with segment length so
+                    // lexicographic order still matches numeric order without overflowing Long.
+                    key.append("2:").append(String.format(Locale.ROOT, "%04d:", trimmed.length())).append(trimmed);
+                }
                 String rest = part.substring(digits.length());
                 if (!rest.isEmpty()) {
                     key.append(':').append(rest);
@@ -214,6 +200,14 @@ public final class ForgeVersionDiscovery {
             key.append('/');
         }
         return key.toString();
+    }
+
+    private static String stripLeadingZeros(String digits) {
+        int i = 0;
+        while (i < digits.length() - 1 && digits.charAt(i) == '0') {
+            i++;
+        }
+        return digits.substring(i);
     }
 
     private static String leadingDigits(String value) {

@@ -159,6 +159,21 @@ public final class CompanionApi {
             String minecraftVersion,
             MetadataFetcher fetcher,
             LoaderMetaSource metadata) throws IOException {
+        return resolve(kind, minecraftVersion, null, false, fetcher, metadata);
+    }
+
+    /**
+     * Resolves the newest published API version for a Minecraft version, placing the
+     * jar inside {@code versions/<versionId>/mods/} when {@code versionIsolation}
+     * is enabled or {@code mods/} otherwise.
+     */
+    public static List<ManagedFile> resolve(
+            Kind kind,
+            String minecraftVersion,
+            String versionId,
+            boolean versionIsolation,
+            MetadataFetcher fetcher,
+            LoaderMetaSource metadata) throws IOException {
 
         String chosen = newestFor(kind, minecraftVersion, fetchPublishedVersions(kind, fetcher, metadata));
         if (chosen == null) {
@@ -167,7 +182,10 @@ public final class CompanionApi {
 
         FileIntegrity integrity = integrityOf(kind, chosen, fetcher, metadata);
         String url = MavenCoordinates.artifactUrl(kind.mavenRoot(), kind.coordinate(chosen));
-        String relativePath = "mods/" + kind.artifactId + "-" + chosen + ".jar";
+        String prefix = versionIsolation && versionId != null && !versionId.isBlank()
+                ? "versions/" + versionId + "/mods/"
+                : "mods/";
+        String relativePath = prefix + kind.artifactId + "-" + chosen + ".jar";
         return List.of(new ManagedFile(relativePath, integrity, URI.create(url), false));
     }
 

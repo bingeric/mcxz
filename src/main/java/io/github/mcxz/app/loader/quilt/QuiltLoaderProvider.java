@@ -1,19 +1,13 @@
 package io.github.mcxz.app.loader.quilt;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.LoaderId;
-import io.github.mcxz.app.domain.ManagedFile;
 import io.github.mcxz.app.loader.CompanionApi;
 import io.github.mcxz.app.loader.LoaderMetaSource;
 import io.github.mcxz.app.loader.LoaderOptions;
 import io.github.mcxz.app.loader.LoaderProvider;
 import io.github.mcxz.app.loader.LoaderVersion;
 import io.github.mcxz.app.loader.MetadataFetcher;
-import io.github.mcxz.app.loader.ProfileLibraries;
-import io.github.mcxz.app.metadata.MetadataMapper;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -93,36 +87,14 @@ public final class QuiltLoaderProvider implements LoaderProvider {
 
     @Override
     public List<LoaderVersion> listVersions(String minecraftVersion) throws IOException {
-        String path = "v3/versions/loader/" + urlSegment(minecraftVersion);
-        String body = fetcher.fetchFirst(metaSource, path);
-        JsonNode root;
-        try {
-            root = MetadataMapper.readTree(body, "Quilt loader list");
-        } catch (MetadataMapper.MetadataException e) {
-            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.versionsNotJson", "Quilt"), e);
-        }
-        if (!root.isArray()) {
-            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.versionsNotArray", "Quilt"));
-        }
-        List<LoaderVersion> versions = new ArrayList<>();
-        for (JsonNode entry : root) {
-            JsonNode loader = entry.get("loader");
-            if (loader == null || !loader.isObject()) {
-                continue;
-            }
-            String version = MetadataMapper.optionalText(loader, "version", "");
-            if (version.isBlank()) {
-                continue;
-            }
-            // Quilt does not tag builds stable/unstable in this list; a build
-            // carrying a pre-release qualifier is the only signal available.
-            boolean stable = !version.contains("-");
-            List<String> gameVersions = new ArrayList<>();
-            gameVersions.add(minecraftVersion);
-            versions.add(new LoaderVersion(
-                    LoaderId.QUILT, version, version, stable, gameVersions));
-        }
-        return versions;
+        return io.github.mcxz.app.loader.JsonLoaderSupport.listVersions(
+                LoaderId.QUILT,
+                "Quilt",
+                fetcher,
+                metaSource,
+                apiPrefix(),
+                minecraftVersion,
+                (loader, version) -> !version.contains("-"));
     }
 
     @Override
@@ -130,30 +102,10 @@ public final class QuiltLoaderProvider implements LoaderProvider {
         return apiSource != null;
     }
 
-    /**
-     * Quilted Fabric API is published for 1.14 through 1.20.4 only; nothing exists for
-     * 1.21 or the newer version scheme. Rather than hard-code that end date, the
-     * published index is the authority: an empty result means the checkbox would
-     * promise a mod that does not exist.
-     *
-     * <p>Failures are swallowed and reported as "no companion API": this only decides
-     * whether a checkbox is shown, and a transient repository error must not break the
-     * loader list the way it would if it propagated.
-     */
     @Override
     public boolean hasCompanionApiFor(String minecraftVersion) {
-        if (apiSource == null) {
-            return false;
-        }
-        try {
-            return CompanionApi.fetchPublishedVersions(
-                            CompanionApi.Kind.QUILTED_FABRIC_API, fetcher, apiSource)
-                    .stream()
-                    .anyMatch(version -> CompanionApi.targets(
-                            CompanionApi.Kind.QUILTED_FABRIC_API, version, minecraftVersion));
-        } catch (IOException e) {
-            return false;
-        }
+        return io.github.mcxz.app.loader.JsonLoaderSupport.hasCompanionApiFor(
+                CompanionApi.Kind.QUILTED_FABRIC_API, fetcher, apiSource, minecraftVersion);
     }
 
     @Override
@@ -164,53 +116,21 @@ public final class QuiltLoaderProvider implements LoaderProvider {
     @Override
     public LoaderAddition prepare(
             String minecraftVersion, String loaderVersion, LoaderOptions options) throws IOException {
-        String versionId = resultingVersionId(minecraftVersion, loaderVersion);
-        String path = "v3/versions/loader/" + urlSegment(minecraftVersion)
-                + "/" + urlSegment(loaderVersion) + "/profile/json";
-        String body = fetcher.fetchFirst(metaSource, path);
-
-        JsonNode root;
-        try {
-            root = MetadataMapper.readTree(body, "Quilt profile");
-        } catch (MetadataMapper.MetadataException e) {
-            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.notJson", "Quilt"), e);
-        }
-        if (!root.isObject()) {
-            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.notObject", "Quilt"));
-        }
-        String inherits = MetadataMapper.optionalText(root, "inheritsFrom", "");
-        if (inherits.isBlank()) {
-            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.noInheritsFrom", "Quilt"));
-        }
-        if (!inherits.equals(minecraftVersion)) {
-            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.mcMismatch", "Quilt", inherits, minecraftVersion));
-        }
-        String mainClass = MetadataMapper.optionalText(root, "mainClass", "");
-        if (mainClass.isBlank()) {
-            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.profile.noMainClass", "Quilt"));
-        }
-
-        ProfileLibraries.Result libraries =
-                ProfileLibraries.read(root.get("libraries"), "the Quilt launch configuration");
-        List<ManagedFile> files = new ArrayList<>(libraries.files());
-        if (options != null && options.includeApi() && apiSource != null) {
-            files.addAll(CompanionApi.resolve(
-                    CompanionApi.Kind.QUILTED_FABRIC_API, minecraftVersion, fetcher, apiSource));
-        }
-
-        String profileText = io.github.mcxz.app.loader.LoaderSupport
-                .withNormalizedProfileId(body, versionId);
-        List<InstallPlan.InstallStep> steps = List.of(new InstallPlan.WriteTextStep(
-                "versions/" + versionId + "/" + versionId + ".json",
-                profileText,
-                io.github.mcxz.app.domain.Note.of("step.writeLoaderJson", "Quilt")));
-
-        return new LoaderAddition(files, steps, 0);
+        return io.github.mcxz.app.loader.JsonLoaderSupport.prepareProfile(
+                "Quilt",
+                CompanionApi.Kind.QUILTED_FABRIC_API,
+                fetcher,
+                metaSource,
+                apiSource,
+                apiPrefix(),
+                minecraftVersion,
+                loaderVersion,
+                resultingVersionId(minecraftVersion, loaderVersion),
+                options);
     }
 
     /** Percent-encodes one path segment so a version string cannot escape the path. */
     static String urlSegment(String value) {
-        return java.net.URLEncoder.encode(
-                value, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+        return io.github.mcxz.app.loader.JsonLoaderSupport.urlSegment(value);
     }
 }

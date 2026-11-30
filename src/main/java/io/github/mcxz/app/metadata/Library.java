@@ -94,6 +94,19 @@ public record Library(
     private static Downloads parseDownloads(JsonNode node) throws MetadataMapper.MetadataException {
         JsonNode downloadsNode = node.get("downloads");
         if (downloadsNode == null || !downloadsNode.isObject()) {
+            String topLevelUrl = MetadataMapper.optionalText(node, "url", "");
+            if (!topLevelUrl.isBlank()) {
+                String name = MetadataMapper.optionalText(node, "name", "");
+                try {
+                    MavenCoordinates.Coordinate coord = MavenCoordinates.parse(name);
+                    String artifactUrl = MavenCoordinates.artifactUrl(topLevelUrl, coord);
+                    return new Downloads(
+                            new Artifact(coord.mavenPath(), artifactUrl, FileIntegrity.UNKNOWN),
+                            java.util.Map.of());
+                } catch (IllegalArgumentException ignored) {
+                    return Downloads.none();
+                }
+            }
             return Downloads.none();
         }
         Artifact artifact = null;

@@ -1,8 +1,5 @@
 package io.github.mcxz.app.loader.forge;
 
-import io.github.mcxz.app.domain.AppError;
-import io.github.mcxz.app.domain.ErrorType;
-import io.github.mcxz.app.domain.FileIntegrity;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.ManagedFile;
@@ -12,19 +9,14 @@ import io.github.mcxz.app.loader.LoaderProvider;
 import io.github.mcxz.app.loader.LoaderSupport;
 import io.github.mcxz.app.loader.LoaderVersion;
 import io.github.mcxz.app.loader.MetadataFetcher;
-import io.github.mcxz.app.loader.UnsupportedVersionException;
 import io.github.mcxz.app.metadata.Library;
 import io.github.mcxz.app.metadata.MavenCoordinates;
 import io.github.mcxz.app.metadata.MetadataMapper;
 import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -115,48 +107,23 @@ public final class ForgeLoaderProvider implements LoaderProvider {
 
     @Override
     public LoaderAddition prepare(String minecraftVersion, String loaderVersion) throws IOException {
-        String mc = requireText(minecraftVersion, "minecraftVersion");
-        String loader = requireText(loaderVersion, "loaderVersion");
+        String mc = ForgeInstallerSupport.requireText(minecraftVersion, "minecraftVersion");
+        String loader = ForgeInstallerSupport.requireText(loaderVersion, "loaderVersion");
         String published = mc + "-" + loader;
         String versionId = resultingVersionId(mc, loader);
 
         MavenCoordinates.Coordinate installer = MavenCoordinates.parse(
                 "net.minecraftforge:forge:" + published + ":installer");
-        String installerPath = "libraries/" + installer.mavenPath();
-        URI installerUri = URI.create(MavenCoordinates.artifactUrl(FORGE_MAVEN_ROOT, installer));
-
-        VerifiedInstaller verified =
-                readVerifiedProfile(installer, installerUri, installer.mavenPath(), installerPath, mc);
-        InstallerProfile profile = verified.profile();
-
-        List<ManagedFile> files = new ArrayList<>();
-        // The jar itself still has to be downloaded: the processors read
-        // data/client.lzma and, before 1.16, the /maven/ entries out of it. The
-        // in-memory copy is discarded, so this is a second transfer of the same
-        // bytes — accepted, because a plan describes files on disk, and keeping the
-        // provider from writing anything is worth one extra 4-7 MB download.
-        files.add(ManagedFile.downloadable(
-                installerPath, verified.size(), verified.sha1(), installerUri));
-
-        List<Library> versionLibraries = parseVersionLibraries(profile);
-        // The two library sets overlap: fmlloader and fmlearlydisplay are listed by
-        // both the install profile and the launch profile. Merging them naively made
-        // the plan list the same jar twice, which makes the download layer buy the
-        // same bytes twice. preferVerified keeps one entry and prefers the one whose
-        // checksum is known.
-        files.addAll(LoaderSupport.preferVerified(
-                libraryFiles(profile.libraries(), FORGE_MAVEN_ROOT),
-                versionLibraryFiles(versionLibraries)));
-
-        InstallerProfile actual = withLibraries(profile, versionLibraries);
-        List<InstallPlan.InstallStep> steps = new ArrayList<>();
-        steps.add(new InstallPlan.WriteTextStep(
-                "versions/" + versionId + "/" + versionId + ".json",
-                normalizedProfile(profile.versionJson(), versionId),
-                io.github.mcxz.app.domain.Note.of("step.writeLoaderJson", "Forge")));
-        steps.addAll(processorSteps(actual, mc, installerPath, true));
-
-        return new LoaderAddition(files, steps, requiredJavaMajor(profile.versionJson(), mc));
+        return ForgeInstallerSupport.prepareFromInstaller(
+                "Forge",
+                mc,
+                versionId,
+                installer,
+                FORGE_MAVEN_ROOT,
+                true,
+                metadata,
+                mavenMeta,
+                binaries);
     }
 
     /**
@@ -276,163 +243,6 @@ public final class ForgeLoaderProvider implements LoaderProvider {
                     false));
         }
         return List.copyOf(files);
-    }
-
-    /**
-     * Reads the installer jar, verifies it against the published {@code .sha1}
-     * sidecar, and parses both documents.
-     *
-     * <p>The checksum step is not optional: these bytes decide which files are
-     * downloaded and which programs are executed, so an unverified body would turn
-     * "whatever the network returned" into the security boundary.
-     */
-    private VerifiedInstaller readVerifiedProfile(
-            MavenCoordinates.Coordinate installer,
-            URI installerUri,
-            String repositoryPath,
-            String installerPath,
-            String mc)
-            throws IOException {
-        List<URI> candidates = candidates(installerUri, repositoryPath);
-        byte[] jar = binaries.fetchFirst(candidates);
-        if (jar.length == 0) {
-            throw new MetadataFetcher.MetadataIOException(
-                    "empty installer jar for " + installerPath,
-                    new AppError(ErrorType.METADATA_INVALID, "err.installer.empty", installerUri.toString()));
-        }
-        String published = publishedSha1(candidates);
-        String actual = sha1(jar);
-        if (!actual.equals(published)) {
-            throw new MetadataFetcher.MetadataIOException(
-                    "installer sha1 mismatch: expected " + published + " but was " + actual,
-                    new AppError(ErrorType.CHECKSUM_MISMATCH,
-                            "err.installer.checksumFailed",
-                            installerUri + " (expected " + published + ", actual " + actual + ")"));
-        }
-        InstallerProfile profile;
-        try {
-            profile = InstallerProfileReader.read(jar);
-        } catch (IOException e) {
-            throw new MetadataFetcher.MetadataIOException(
-                    "installer jar metadata unreadable: " + e.getMessage(),
-                    new AppError(ErrorType.METADATA_INVALID, "err.installer.unreadable", e.getMessage(), e));
-        }
-        if (!profile.minecraftVersion().equalsIgnoreCase(mc)) {
-            throw new IOException(io.github.mcxz.app.i18n.Messages.english("err.installer.mcMismatch", profile.minecraftVersion(), mc));
-        }
-        // The profile's own id is normalised when the JSON is written, so a vendor
-        // id that does not match resultingVersionId is not an error here.
-        return new VerifiedInstaller(profile, jar.length, actual, loader(installer));
-    }
-
-    /**
-     * Candidate URIs for the installer jar: source layer first, vendor URL last.
-     *
-     * @param vendorUri the vendor Maven URL, used when the source layer offers nothing
-     * @param repositoryPath the artifact path <em>relative to a repository root</em>,
-     *     i.e. {@link MavenCoordinates.Coordinate#mavenPath()} without the
-     *     {@code libraries/} prefix that the on-disk destination carries. Passing
-     *     the destination path here produced mirror URLs such as
-     *     {@code https://maven.creeperhost.net/libraries/net/minecraftforge/...},
-     *     which answer 404, leaving the stalling vendor host as the only candidate
-     *     that worked — measured: a plan blocked for minutes.
-     */
-    private List<URI> candidates(URI vendorUri, String repositoryPath) {
-        List<URI> candidates = new ArrayList<>(mavenMeta.endpoints(repositoryPath));
-        if (!candidates.contains(vendorUri)) {
-            candidates.add(vendorUri);
-        }
-        return List.copyOf(candidates);
-    }
-
-    /**
-     * Reads the publisher's {@code .sha1} sidecar, refusing to proceed without it.
-     *
-     * <p>The sidecar is fetched from the same candidate list as the jar itself. A
-     * single-host lookup here was a real stall: the vendor host completed the TCP
-     * handshake but never finished the TLS exchange, so the plan sat for the full
-     * watchdog window <em>after</em> the jar had already arrived from a mirror in
-     * one second. Checksum and payload must travel over the same candidate set, or
-     * the slower of the two decides the install time.
-     *
-     * @param candidates installer candidates, in preference order
-     */
-    private String publishedSha1(List<URI> candidates) throws IOException {
-        if (candidates.isEmpty()) {
-            throw new MetadataFetcher.MetadataIOException(
-                    "no candidate for installer sha1 sidecar",
-                    new AppError(ErrorType.NOT_FOUND, "err.installer.noSidecar", "", null));
-        }
-        List<URI> sidecarCandidates = candidates.stream()
-                .map(LoaderSupport::sidecarSha1Url)
-                .toList();
-        URI first = sidecarCandidates.get(0);
-        String published;
-        try {
-            published = LoaderSupport.parseSidecarSha1(fetchFirstText(sidecarCandidates));
-        } catch (IOException e) {
-            // A missing sidecar is a metadata defect, not a reason to trust the
-            // bytes: refuse rather than install unverified content.
-            throw new MetadataFetcher.MetadataIOException(
-                    "installer sha1 sidecar unavailable: " + first,
-                    new AppError(ErrorType.METADATA_INVALID,
-                            "err.installer.unverifiable", first.toString(), e));
-        }
-        if (published.isEmpty()) {
-            throw new MetadataFetcher.MetadataIOException(
-                    "installer sha1 sidecar empty: " + first,
-                    new AppError(ErrorType.METADATA_INVALID, "err.installer.unverifiable", first.toString()));
-        }
-        return published;
-    }
-
-    /**
-     * Fetches the first candidate sidecar that answers.
-     *
-     * <p>A sidecar is a 40-byte document, so this walks the list instead of racing:
-     * a wrong or missing sidecar on one host must not hide a correct one on
-     * another, and the cost of a slow host is bounded by the HTTP request timeout
-     * rather than by a stall.
-     */
-    private String fetchFirstText(List<URI> candidates) throws IOException {
-        IOException last = null;
-        for (URI candidate : candidates) {
-            try {
-                return metadata.fetch(candidate);
-            } catch (IOException e) {
-                last = e;
-            }
-        }
-        throw last == null
-                ? new MetadataFetcher.MetadataIOException("no sidecar candidate answered",
-                        new AppError(ErrorType.NOT_FOUND, "err.installer.noSidecar", "", null))
-                : last;
-    }
-
-    /**
-     * The installer jar after its bytes were verified.
-     *
-     * @param profile the parsed documents
-     * @param size byte length of the jar, reused for the download entry so that the
-     *     later file transfer is size-checked too
-     * @param sha1 publisher checksum that was just verified
-     * @param forgeVersion the build number parsed out of the Maven version
-     */
-    private record VerifiedInstaller(
-            InstallerProfile profile, long size, String sha1, String forgeVersion) {
-    }
-
-    private static String sha1(byte[] body) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-1").digest(body);
-            StringBuilder hex = new StringBuilder(digest.length * 2);
-            for (byte value : digest) {
-                hex.append(String.format(Locale.ROOT, "%02x", value));
-            }
-            return hex.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-1 is required by the JVM specification", e);
-        }
     }
 
     /** Maps one processor's raw argument templates to typed arguments. */
@@ -624,7 +434,7 @@ public final class ForgeLoaderProvider implements LoaderProvider {
         String jar = processor.jar() == null ? "" : processor.jar();
         int lastColon = jar.lastIndexOf(':');
         String artifact = lastColon < 0 ? jar : jar.substring(0, lastColon);
-        return artifact.isBlank() ? io.github.mcxz.app.i18n.Messages.get("phase.forgePostProcess") : artifact;
+        return artifact.isBlank() ? io.github.mcxz.app.i18n.Messages.english("phase.forgePostProcess") : artifact;
     }
 
     /**
@@ -785,24 +595,8 @@ public final class ForgeLoaderProvider implements LoaderProvider {
         }
     }
 
-    private static String loader(MavenCoordinates.Coordinate installer) {
-        String version = installer.version();
-        int dash = version.indexOf('-');
-        return dash < 0 ? version : version.substring(dash + 1);
-    }
-
-    private static String requireText(String value, String what) throws IOException {
-        String trimmed = value == null ? "" : value.trim();
-        if (trimmed.isEmpty()) {
-            throw new MetadataFetcher.MetadataIOException(
-                    "blank " + what,
-                    new AppError(ErrorType.INVALID_TARGET_DIRECTORY, "err.loader.versionRequired", what));
-        }
-        return trimmed;
-    }
-
     /** SHA-1 of a UTF-8 string, used by tests to build fixtures. */
     static String sha1Of(String text) {
-        return sha1(text.getBytes(StandardCharsets.UTF_8));
+        return ForgeInstallerSupport.sha1Of(text);
     }
 }

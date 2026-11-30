@@ -90,6 +90,24 @@ public final class InstallPlanner {
             LoaderProvider loaderProvider,
             String loaderVersion,
             LoaderProvider.LoaderAddition loaderAddition) {
+        return plan(gameDirectory, vanillaVersion, vanillaJson, vanillaRawJson, assetIndex,
+                loader, loaderProvider, loaderVersion, loaderAddition, true);
+    }
+
+    /**
+     * Builds a plan with explicit version-isolation preference.
+     */
+    public Planned plan(
+            Path gameDirectory,
+            String vanillaVersion,
+            VersionJson vanillaJson,
+            String vanillaRawJson,
+            AssetIndexFile assetIndex,
+            LoaderId loader,
+            LoaderProvider loaderProvider,
+            String loaderVersion,
+            LoaderProvider.LoaderAddition loaderAddition,
+            boolean isolated) {
 
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(vanillaVersion, "vanillaVersion");
@@ -112,16 +130,42 @@ public final class InstallPlanner {
                         .resultingVersionId(vanillaVersion, loaderVersion)
                 : vanillaVersion;
 
-        List<ManagedFile> files = new ArrayList<>(vanilla.files());
+        List<ManagedFile> files = new ArrayList<>();
         List<InstallPlan.InstallStep> steps = new ArrayList<>();
 
-        // The vanilla version JSON is written by a step so the plan carries the
-        // exact bytes; that step must exist before any later JSON for the same
-        // version id would overwrite it.
-        steps.add(new InstallPlan.WriteTextStep(
-                VanillaFileCollector.versionJsonPath(vanillaJson.id()),
-                vanillaRawJson,
-                Note.of("step.writeVanillaJson", vanillaJson.id())));
+        String vanillaJarPath = VanillaFileCollector.versionJarPath(vanillaJson.id());
+        String vanillaJsonPath = VanillaFileCollector.versionJsonPath(vanillaJson.id());
+        String targetJarPath = VanillaFileCollector.versionJarPath(versionId);
+        String targetJsonPath = VanillaFileCollector.versionJsonPath(versionId);
+
+        for (ManagedFile vanillaFile : vanilla.files()) {
+            if (loader.isModLoader()) {
+                if (vanillaFile.relativePath().equals(vanillaJsonPath)) {
+                    // Self-contained mod-loader versions write only versions/<id>/<id>.json,
+                    // never a separate standalone vanilla entry under versions/<mc>/.
+                    continue;
+                }
+                if (vanillaFile.relativePath().equals(vanillaJarPath)
+                        && !vanillaJarPath.equals(targetJarPath)) {
+                    files.add(new ManagedFile(
+                            targetJarPath,
+                            vanillaFile.integrity(),
+                            vanillaFile.urlToDownload(),
+                            vanillaFile.executable()));
+                    continue;
+                }
+            }
+            files.add(vanillaFile);
+        }
+
+        if (!loader.isModLoader()) {
+            // The vanilla version JSON is written by a step so the plan carries the
+            // exact bytes.
+            steps.add(new InstallPlan.WriteTextStep(
+                    vanillaJsonPath,
+                    vanillaRawJson,
+                    Note.of("step.writeVanillaJson", vanillaJson.id())));
+        }
 
         // Pre-1.7 versions read assets from a flat directory instead of the
         // content-addressed store. The official launcher builds those copies, so
@@ -138,7 +182,23 @@ public final class InstallPlanner {
                         "a loader install needs the provider's additions; got null for " + loader);
             }
             files.addAll(loaderAddition.files());
-            steps.addAll(loaderAddition.steps());
+            if (files.stream().noneMatch(f -> f.relativePath().equals(targetJsonPath))) {
+                files.add(ManagedFile.produced(targetJsonPath));
+            }
+            for (InstallPlan.InstallStep step : loaderAddition.steps()) {
+                if (step instanceof InstallPlan.WriteTextStep write
+                        && write.relativePath().equals(targetJsonPath)) {
+                    String mergedJson = VersionJsonMerger.merge(
+                            vanillaRawJson, write.content(), versionId, vanillaVersion);
+                    steps.add(new InstallPlan.WriteTextStep(
+                            targetJsonPath, mergedJson, write.description()));
+                } else if (step instanceof InstallPlan.ProcessorStep processor) {
+                    steps.add(redirectProcessorMinecraftJar(
+                            processor, vanillaJarPath, targetJarPath));
+                } else {
+                    steps.add(step);
+                }
+            }
             if (loaderAddition.requiredJavaMajor() > 0) {
                 requiredJava = Math.max(requiredJava, loaderAddition.requiredJavaMajor());
             }
@@ -159,8 +219,39 @@ public final class InstallPlanner {
                 gameDirectory,
                 merged,
                 steps,
-                requiredJava);
+                requiredJava,
+                isolated);
         return new Planned(plan, warnings);
+    }
+
+    private static InstallPlan.ProcessorStep redirectProcessorMinecraftJar(
+            InstallPlan.ProcessorStep processor,
+            String vanillaJarPath,
+            String targetJarPath) {
+        if (vanillaJarPath.equals(targetJarPath)) {
+            return processor;
+        }
+        boolean changed = false;
+        List<InstallPlan.ProcArg> mappedArgs = new ArrayList<>(processor.arguments().size());
+        for (InstallPlan.ProcArg arg : processor.arguments()) {
+            if (arg instanceof InstallPlan.ProcArg.GameFile gf
+                    && vanillaJarPath.equals(gf.relativePath())) {
+                mappedArgs.add(new InstallPlan.ProcArg.GameFile(targetJarPath));
+                changed = true;
+            } else {
+                mappedArgs.add(arg);
+            }
+        }
+        if (!changed) {
+            return processor;
+        }
+        return new InstallPlan.ProcessorStep(
+                processor.processorName(),
+                processor.mainJarPath(),
+                processor.classpath(),
+                mappedArgs,
+                processor.outputs(),
+                processor.archiveExtraction());
     }
 
     /**

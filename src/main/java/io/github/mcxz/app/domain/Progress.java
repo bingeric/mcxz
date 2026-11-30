@@ -39,7 +39,12 @@ public record Progress(
     }
 
     public static Progress pending(String taskId) {
-        return new Progress(taskId, TaskState.PENDING, 0, -1, 1, null);
+        return pending(taskId, -1L);
+    }
+
+    public static Progress pending(String taskId, long bytesTotal) {
+        long normalizedTotal = bytesTotal > 0 ? bytesTotal : -1L;
+        return new Progress(taskId, TaskState.PENDING, 0, normalizedTotal, 1, null);
     }
 
     /** Fraction complete in {@code [0,1]}, or 0 when the total is unknown. */

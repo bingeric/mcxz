@@ -462,6 +462,46 @@ class DownloadEngineTest {
                                 + result.failures().keySet()));
     }
 
+    @Test
+    @DisplayName("progress listener is invoked during downloads as bytes and tasks advance")
+    void progressListenerFiresDuringDownload() {
+        DownloadEngine.HttpClientFacade reportingFacade = new DownloadEngine.HttpClientFacade() {
+            @Override
+            public FileDownloader.Outcome fetch(
+                    URI url,
+                    FileIntegrity integrity,
+                    Path tempFile,
+                    FileDownloader.ProgressListener progress,
+                    AtomicBoolean cancelled) {
+                if (progress != null) {
+                    progress.onBytes(2);
+                    progress.onBytes(3);
+                }
+                writeFile(tempFile, ABC);
+                return FileDownloader.Outcome.success(tempFile, 3, true);
+            }
+
+            @Override
+            public int statusOf(URI url) {
+                return -1;
+            }
+        };
+        ManagedFile f = sha1File("libraries/com/example/progress.jar");
+        Map<String, DownloadTask> tasks = Map.of(
+                f.deduplicationKey(), new DownloadTask(f.relativePath(), f));
+        AtomicInteger notifications = new AtomicInteger();
+
+        DownloadEngine.BatchResult result = engine(reportingFacade).downloadAll(
+                List.of(f), game, staging, tasks, new AtomicBoolean(),
+                notifications::incrementAndGet);
+
+        assertTrue(result.ok());
+        assertTrue(notifications.get() >= 3,
+                "expected at least byte progress + task completion notifications, got "
+                        + notifications.get());
+        assertEquals(TaskState.SUCCEEDED, tasks.get(f.deduplicationKey()).state());
+    }
+
     // ------------------------------------------------------------------
     // Test doubles.
     // ------------------------------------------------------------------

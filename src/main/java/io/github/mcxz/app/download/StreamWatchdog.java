@@ -30,28 +30,37 @@ final class StreamWatchdog implements AutoCloseable {
     /** How long the peer may stay silent before the transfer is abandoned. */
     static final Duration STALL_TIMEOUT = Duration.ofSeconds(45);
 
-    /** How often the watchdog wakes up to check the deadline. */
-    private static final Duration TICK = Duration.ofSeconds(5);
+    /** How often the watchdog wakes up to check the deadline and cancellation. */
+    private static final Duration TICK = Duration.ofMillis(500);
 
     private final InputStream stream;
     private final Duration stallTimeout;
+    private final AtomicBoolean cancelled;
     private final long tickMillis;
     private final AtomicLong lastActivity = new AtomicLong(System.nanoTime());
     private final AtomicBoolean stalled = new AtomicBoolean(false);
+    private final AtomicBoolean cancelledByCaller = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
     private final Thread thread;
 
     StreamWatchdog(InputStream stream) {
-        this(stream, STALL_TIMEOUT);
+        this(stream, STALL_TIMEOUT, null);
+    }
+
+    StreamWatchdog(InputStream stream, Duration stallTimeout) {
+        this(stream, stallTimeout, null);
     }
 
     /**
      * @param stallTimeout how long the peer may stay silent; tests use a short
      *     value so the watchdog can be exercised without waiting 45 seconds
+     * @param cancelled optional cancellation flag polled by the watchdog so a blocked
+     *     {@code read()} unblocks promptly when the user cancels
      */
-    StreamWatchdog(InputStream stream, Duration stallTimeout) {
+    StreamWatchdog(InputStream stream, Duration stallTimeout, AtomicBoolean cancelled) {
         this.stream = stream;
         this.stallTimeout = stallTimeout;
+        this.cancelled = cancelled;
         // Check often enough that the deadline is honoured promptly, but never so
         // often that an idle watchdog burns CPU.
         this.tickMillis = Math.max(20, Math.min(TICK.toMillis(), stallTimeout.toMillis() / 3));
@@ -68,6 +77,13 @@ final class StreamWatchdog implements AutoCloseable {
                 return;
             }
             if (stopped.get()) {
+                return;
+            }
+            if (cancelled != null && cancelled.get()) {
+                if (stopped.compareAndSet(false, true)) {
+                    cancelledByCaller.set(true);
+                    closeQuietly(stream);
+                }
                 return;
             }
             if (System.nanoTime() - lastActivity.get() > stallTimeout.toNanos()) {
@@ -90,6 +106,11 @@ final class StreamWatchdog implements AutoCloseable {
     /** Whether the watchdog gave up on this transfer. */
     boolean stalled() {
         return stalled.get();
+    }
+
+    /** Whether the watchdog aborted the transfer due to caller cancellation. */
+    boolean cancelled() {
+        return cancelledByCaller.get();
     }
 
     /**

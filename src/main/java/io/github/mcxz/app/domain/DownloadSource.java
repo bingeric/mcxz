@@ -61,4 +61,25 @@ public record DownloadSource(
     public boolean isOfficial() {
         return !mirror;
     }
+
+    /**
+     * Display name resolved in the current UI locale when {@link #id()} is a
+     * built-in source, falling back to {@link #displayName()} for custom sources.
+     */
+    public String localizedName() {
+        String key = switch (id) {
+            case "mojang" -> "source.mojang";
+            case "mojang-resources" -> "source.mojangResources";
+            case "bmclapi" -> "source.bmclapi";
+            case "fabric-official" -> "source.fabricOfficial";
+            case "quilt-official" -> "source.quiltOfficial";
+            case "fabric-maven" -> "source.fabricMaven";
+            case "quilt-maven" -> "source.quiltMaven";
+            case "forge-official" -> "source.forgeOfficial";
+            case "neoforge-official" -> "source.neoforgeOfficial";
+            case "creeperhost" -> "source.creeperhost";
+            default -> null;
+        };
+        return key == null ? displayName : io.github.mcxz.app.i18n.Messages.get(key);
+    }
 }

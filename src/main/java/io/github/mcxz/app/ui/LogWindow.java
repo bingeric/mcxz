@@ -17,10 +17,21 @@
 package io.github.mcxz.app.ui;
 
 import io.github.mcxz.app.i18n.Messages;
+import io.github.mcxz.app.runtime.UserConfig;
+import java.net.URL;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
@@ -65,6 +76,13 @@ final class LogWindow {
 
     private TextArea area;
     private Stage stage;
+    private Button copyButton;
+    private Button openDirButton;
+    private Button clearButton;
+    private CheckBox autoScrollBox;
+    private Label statusLabel;
+    private boolean autoScroll = true;
+    private Runnable onVisibilityChanged;
 
     /** Appends one already-formatted, already-redacted log line. */
     void append(String line) {
@@ -80,8 +98,11 @@ final class LogWindow {
         } else if (area != null) {
             area.appendText(line + System.lineSeparator());
         }
-        if (stage != null && stage.isShowing() && area != null && !area.getText().isEmpty()) {
+        if (autoScroll && stage != null && stage.isShowing() && area != null && !area.getText().isEmpty()) {
             scrollToEnd();
+        }
+        if (statusLabel != null && !statusLabel.getText().isEmpty()) {
+            statusLabel.setText("");
         }
     }
 
@@ -109,10 +130,37 @@ final class LogWindow {
         return stage != null && stage.isShowing();
     }
 
-    /** Re-reads the title. The body is log text, never translated. */
+    void setOnVisibilityChanged(Runnable listener) {
+        this.onVisibilityChanged = listener;
+    }
+
+    /** Clears the in-window buffer without touching the on-disk log file. */
+    void clear() {
+        mirror.setLength(0);
+        if (area != null) {
+            area.clear();
+        }
+        if (statusLabel != null) {
+            statusLabel.setText("");
+        }
+    }
+
+    /** Re-reads the title and toolbar labels. The body is log text, never translated. */
     void retranslate() {
         if (stage != null) {
             stage.setTitle(Messages.get("window.log.title"));
+        }
+        if (copyButton != null) {
+            copyButton.setText(Messages.get("log.button.copy"));
+        }
+        if (openDirButton != null) {
+            openDirButton.setText(Messages.get("log.button.openDir"));
+        }
+        if (clearButton != null) {
+            clearButton.setText(Messages.get("log.button.clear"));
+        }
+        if (autoScrollBox != null) {
+            autoScrollBox.setText(Messages.get("log.toggle.autoScroll"));
         }
     }
 
@@ -133,15 +181,52 @@ final class LogWindow {
         area.setWrapText(false);
         area.getStyleClass().add("log-area");
 
+        copyButton = new Button();
+        copyButton.getStyleClass().addAll("button-small", "button-secondary");
+        copyButton.setOnAction(e -> copyAll());
+
+        openDirButton = new Button();
+        openDirButton.getStyleClass().addAll("button-small", "button-secondary");
+        openDirButton.setOnAction(e -> openLogDirectory());
+
+        clearButton = new Button();
+        clearButton.getStyleClass().addAll("button-small", "button-secondary");
+        clearButton.setOnAction(e -> clear());
+
+        autoScrollBox = new CheckBox();
+        autoScrollBox.setSelected(autoScroll);
+        autoScrollBox.selectedProperty().addListener((obs, oldV, newV) -> {
+            autoScroll = newV;
+            if (newV && area != null) {
+                area.positionCaret(area.getLength());
+            }
+        });
+
+        statusLabel = new Label();
+        statusLabel.getStyleClass().add("muted");
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        HBox toolbar = new HBox(8, copyButton, openDirButton, clearButton, spacer, statusLabel, autoScrollBox);
+        toolbar.setAlignment(Pos.CENTER_LEFT);
+        toolbar.getStyleClass().add("log-toolbar");
+
         BorderPane root = new BorderPane(area);
+        root.setTop(toolbar);
         root.getStyleClass().add("log-root");
-        root.setPadding(new Insets(8));
+        root.setPadding(new Insets(10));
 
         stage = new Stage();
         if (owner != null) {
             stage.initOwner(owner);
         }
-        stage.setScene(new Scene(root, WIDTH, HEIGHT));
+        Scene scene = new Scene(root, WIDTH, HEIGHT);
+        URL css = LogWindow.class.getResource("/io/github/mcxz/app/ui/mcxz.css");
+        if (css != null) {
+            scene.getStylesheets().add(css.toExternalForm());
+        }
+        stage.setScene(scene);
         stage.setMinWidth(MIN_WIDTH);
         stage.setMinHeight(MIN_HEIGHT);
         // Hiding rather than destroying: a new Stage would lose the title, the size
@@ -150,7 +235,25 @@ final class LogWindow {
             event.consume();
             stage.hide();
         });
+        stage.showingProperty().addListener((obs, oldV, newV) -> {
+            if (onVisibilityChanged != null) {
+                onVisibilityChanged.run();
+            }
+        });
         retranslate();
+    }
+
+    private void copyAll() {
+        ClipboardContent content = new ClipboardContent();
+        content.putString(mirror.toString());
+        Clipboard.getSystemClipboard().setContent(content);
+        if (statusLabel != null) {
+            statusLabel.setText(Messages.get("log.status.copied"));
+        }
+    }
+
+    private void openLogDirectory() {
+        UiDialogs.openDirectory(stage, UserConfig.defaultDirectory().resolve("logs"));
     }
 
     private void scrollToEnd() {

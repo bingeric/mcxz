@@ -177,9 +177,23 @@ public final class VanillaFileCollector {
             }
             addedArtifact |= collectNatives(files, seen, library, warnings);
             if (!addedArtifact && artifact == null) {
+                if (library.natives().isEmpty()
+                        && (library.downloads() == null || library.downloads().classifiers().isEmpty())
+                        && isUrlLessAllowed(library.coordinate())) {
+                    try {
+                        var coord = io.github.mcxz.app.metadata.MavenCoordinates.parse(library.name());
+                        String relativePath = "libraries/" + coord.mavenPath();
+                        URI url = URI.create(LIBRARIES_MAVEN_ROOT + coord.mavenPath());
+                        warnings.add(Note.of("note.library.noUrlGuessed", library.coordinate()));
+                        add(files, seen, new ManagedFile(relativePath, FileIntegrity.UNKNOWN, url, false));
+                        addedArtifact = true;
+                    } catch (IllegalArgumentException ignored) {
+                        // Fall through to the warning below.
+                    }
+                }
                 // A library with classifiers but no main artifact is normal for
                 // natives-only entries; anything else is worth a warning.
-                if (library.classifier().isEmpty() && library.nativeClassifierFor(platform).isEmpty()) {
+                if (!addedArtifact && library.classifier().isEmpty() && library.nativeClassifierFor(platform).isEmpty()) {
                     warnings.add(Note.of("note.library.noDownloads", library.coordinate()));
                 }
             }
@@ -216,6 +230,8 @@ public final class VanillaFileCollector {
         return added;
     }
 
+    private static final String LIBRARIES_MAVEN_ROOT = "https://libraries.minecraft.net/";
+
     private boolean addArtifact(
             List<ManagedFile> files,
             Set<String> seen,
@@ -231,6 +247,7 @@ public final class VanillaFileCollector {
         if (url == null) {
             if (isUrlLessAllowed(coordinate)) {
                 warnings.add(Note.of("note.library.noUrlGuessed", coordinate));
+                url = URI.create(LIBRARIES_MAVEN_ROOT + artifact.path());
             } else {
                 warnings.add(Note.of("note.library.noUrlSkipped", coordinate));
                 return false;

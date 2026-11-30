@@ -216,4 +216,50 @@ class InstallProgressTest {
         assertEquals("x.jar", start.withCurrentFile("x.jar").currentFile());
         assertEquals(Messages.get("phase.verifying"), start.withCurrentStep(Messages.get("phase.verifying")).currentStep());
     }
+
+    @Test
+    @DisplayName("pending tasks pre-seed their planned byte sizes so the denominator does not jump backwards")
+    void pendingTasksPreSeedPlannedByteTotals() {
+        ManagedFile a = ManagedFile.downloadable(
+                "libraries/a.jar", 1000, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                java.net.URI.create("https://example.invalid/a.jar"));
+        ManagedFile b = ManagedFile.downloadable(
+                "libraries/b.jar", 9000, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                java.net.URI.create("https://example.invalid/b.jar"));
+        DownloadTask taskA = new DownloadTask("a", a);
+        DownloadTask taskB = new DownloadTask("b", b);
+
+        // Only taskA has started; taskB is still PENDING.
+        taskA.transitionTo(TaskState.RUNNING);
+        taskA.reportBytes(500, 1000);
+
+        InstallProgress mid = InstallProgress.idle()
+                .withPhase(InstallProgress.Phase.DOWNLOADING)
+                .withTasks(List.of(taskA, taskB));
+        assertEquals(500, mid.bytesDone());
+        assertEquals(10_000, mid.bytesTotal());
+        assertEquals(0.05, mid.fraction(), 1e-9);
+
+        // Skipping/completing taskB without reportBytes still credits its planned size.
+        taskB.transitionTo(TaskState.RUNNING);
+        taskB.transitionTo(TaskState.SUCCEEDED);
+        InstallProgress afterSkip = InstallProgress.idle()
+                .withPhase(InstallProgress.Phase.DOWNLOADING)
+                .withTasks(List.of(taskA, taskB));
+        assertEquals(9500, afterSkip.bytesDone());
+        assertEquals(10_000, afterSkip.bytesTotal());
+        assertEquals(1, afterSkip.filesDone());
+        assertEquals(2, afterSkip.filesTotal());
+    }
+
+    @Test
+    @DisplayName("downloading progress never reports 100% while files are still running")
+    void downloadingNeverReportsHundredPercentBeforeAllFilesFinish() {
+        InstallProgress progress = new InstallProgress(
+                InstallProgress.Phase.DOWNLOADING, 1000, 1000, 1, 2, "b.jar", "", null);
+
+        assertTrue(progress.fraction() < 1.0);
+        assertEquals(0.99, progress.fraction(), 1e-9);
+        assertFalse(progress.summaryLine().contains("100%"), progress.summaryLine());
+    }
 }

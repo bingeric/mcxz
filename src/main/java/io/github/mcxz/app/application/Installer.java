@@ -160,8 +160,23 @@ public final class Installer {
             sink.accept(new InstallProgress(InstallProgress.Phase.DOWNLOADING, 0,
                     plan.totalDownloadBytes(), 0, tasks.size(), "", "", null));
 
+            var lastProgressEmit = new java.util.concurrent.atomic.AtomicLong(
+                    System.nanoTime() - 100_000_000L);
+            var activeFile = new java.util.concurrent.atomic.AtomicReference<>("");
             DownloadEngine.BatchResult batch = engine.downloadAll(
-                    downloadable, gameDirectory, staging, tasks, cancelled);
+                    downloadable, gameDirectory, staging, tasks, cancelled, fileName -> {
+                        if (fileName != null && !fileName.isBlank()) {
+                            activeFile.set(fileName);
+                        }
+                        long now = System.nanoTime();
+                        long prev = lastProgressEmit.get();
+                        if (now - prev >= 100_000_000L && lastProgressEmit.compareAndSet(prev, now)) {
+                            sink.accept(InstallProgress.idle()
+                                    .withPhase(InstallProgress.Phase.DOWNLOADING)
+                                    .withTasks(tasks.values())
+                                    .withCurrentFile(activeFile.get()));
+                        }
+                    });
 
             InstallProgress afterDownloads = InstallProgress.idle()
                     .withPhase(InstallProgress.Phase.DOWNLOADING)
@@ -170,7 +185,8 @@ public final class Installer {
 
             if (cancelled.get()) {
                 return Outcome.failure(root, warnings,
-                        new AppError(ErrorType.CANCELLED, "err.install.cancelled", "the operation was cancelled"), batch.skipped().size());
+                        new AppError(ErrorType.CANCELLED, "err.install.cancelled", "the operation was cancelled"),
+                        batch.completed().size() + batch.skipped().size());
             }
             if (!batch.failures().isEmpty()) {
                 Map.Entry<String, AppError> first = batch.failures().entrySet().iterator().next();
@@ -202,13 +218,27 @@ public final class Installer {
                 InstallProgress.Phase phase = step instanceof InstallPlan.ProcessorStep
                         ? InstallProgress.Phase.POST_PROCESSING
                         : InstallProgress.Phase.VERIFYING;
-                sink.accept(afterDownloads.withPhase(phase).withCurrentStep(step.describe()));
-                logger.info("Step " + stepIndex + "/" + plan.steps().size() + ": " + step.describe());
+                String stepLabel = "(" + stepIndex + "/" + plan.steps().size() + ") " + step.describe();
+                sink.accept(afterDownloads.withPhase(phase).withCurrentStep(stepLabel));
+                logger.info("Step " + stepIndex + "/" + plan.steps().size() + ": " + step.describeEnglish());
 
                 AppError stepError = runStep(step, gameDirectory, staging, plan);
                 if (stepError != null) {
                     return Outcome.failure(root, warnings, stepError, plan.files().size());
                 }
+            }
+
+            // Initialize standard .minecraft directory layout, isolation folders,
+            // and non-destructive launcher_profiles.json for external launchers.
+            try {
+                io.github.mcxz.app.filesystem.MinecraftLayout.ensureBaseStructure(
+                        root, plan.versionId(), plan.isolated());
+                io.github.mcxz.app.filesystem.MinecraftLayout.ensureLauncherProfiles(
+                        root, plan.versionId(), plan.isolated(), staging);
+            } catch (IOException e) {
+                return Outcome.failure(root, warnings,
+                        StagingArea.ioError("err.io.write", "launcher_profiles.json", e),
+                        plan.files().size());
             }
 
             // 3. Verification. Nothing above proves the install is usable; only
@@ -254,6 +284,17 @@ public final class Installer {
         if (step instanceof InstallPlan.WriteTextStep write) {
             Path target = gameDirectory.resolve(write.relativePath());
             try {
+                // When installing a mod loader into a shared multi-version .minecraft,
+                // keep an already-valid vanilla version JSON intact instead of clobbering
+                // launcher-specific metadata fields.
+                String vanillaJson = "versions/" + plan.minecraftVersion() + "/"
+                        + plan.minecraftVersion() + ".json";
+                if (plan.loader().isModLoader()
+                        && write.relativePath().equals(vanillaJson)
+                        && Files.isRegularFile(target)
+                        && plan.minecraftVersion().equals(InstallVerifier.readVersionId(target))) {
+                    return null;
+                }
                 Files.createDirectories(target.getParent());
                 byte[] bytes = write.content().getBytes(StandardCharsets.UTF_8);
                 Path temp = staging.tempFileFor(write.relativePath());
@@ -332,7 +373,7 @@ public final class Installer {
         if (!Files.isRegularFile(mainJar)) {
             return new AppError(ErrorType.VERIFICATION_FAILED,
                     "err.install.componentMissing",
-                    Messages.get("err.install.componentNotFound", processor.mainJarPath()));
+                    Messages.english("err.install.componentNotFound", processor.mainJarPath()));
         }
 
         String mainClass;
@@ -344,7 +385,7 @@ public final class Installer {
         if (mainClass == null || mainClass.isBlank()) {
             return new AppError(ErrorType.LOADER_INSTALL_FAILED,
                     "err.install.componentNoMainClass",
-                    Messages.get("err.install.componentNoMainClassDetail", processor.mainJarPath()));
+                    Messages.english("err.install.componentNoMainClassDetail", processor.mainJarPath()));
         }
 
         List<Path> classpath = new ArrayList<>();
@@ -365,21 +406,21 @@ public final class Installer {
                 if (extraction == null) {
                     return new AppError(ErrorType.INTERNAL_ERROR,
                             "err.install.missingDataEntry",
-                            Messages.get("err.install.noArchiveEntry", processor.processorName(),
+                            Messages.english("err.install.noArchiveEntry", processor.processorName(),
                                     InstallPlan.ProcArg.BinPatch.class.getSimpleName()));
                 }
                 Path archive = gameDirectory.resolve(extraction.archiveRelativePath());
                 if (!Files.isRegularFile(archive)) {
                     return new AppError(ErrorType.VERIFICATION_FAILED,
                             "err.install.installerMissing",
-                            Messages.get("err.install.installerNotFound", extraction.archiveRelativePath()));
+                            Messages.english("err.install.installerNotFound", extraction.archiveRelativePath()));
                 }
                 extracted = staging.directory().resolve(extraction.fileName());
                 try (InputStream in = openEntry(archive, extraction.entry())) {
                     if (in == null) {
                         return new AppError(ErrorType.LOADER_INSTALL_FAILED,
                                 "err.install.installerIncomplete",
-                                Messages.get("err.install.installerEntryMissing",
+                                Messages.english("err.install.installerEntryMissing",
                                         extraction.archiveRelativePath(), extraction.entry()));
                     }
                     Files.createDirectories(extracted.getParent());
@@ -396,7 +437,7 @@ public final class Installer {
                     if (extracted == null) {
                         return new AppError(ErrorType.INTERNAL_ERROR,
                                 "err.install.missingDataEntry",
-                                Messages.get("err.install.binPatchNotExtracted", processor.processorName()));
+                                Messages.english("err.install.binPatchNotExtracted", processor.processorName()));
                     }
                     arguments.add(extracted.toAbsolutePath().toString());
                 }
@@ -413,7 +454,7 @@ public final class Installer {
             if (result == null) {
                 return new AppError(ErrorType.LOADER_INSTALL_FAILED,
                         "err.install.spawnFailed",
-                        Messages.get("err.install.spawnFailed", processor.processorName())
+                        Messages.english("err.install.spawnFailed", processor.processorName())
                                 + ": the java process could not be created");
             }
             if (result.timedOut() || result.exitCode() != 0) {

@@ -158,8 +158,88 @@ class InstallPlannerTest {
         assertTrue(planned.plan().files().stream()
                         .anyMatch(f -> f.relativePath().contains("fabric-loader-0.16.10.jar")),
                 "the loader's libraries must be part of the plan");
-        assertEquals(2, planned.plan().steps().size(),
-                "one step writes the vanilla JSON, one writes the loader profile");
+        assertTrue(planned.plan().files().stream()
+                        .anyMatch(f -> f.relativePath().equals("versions/fabric-loader-0.16.10-1.20.1/fabric-loader-0.16.10-1.20.1.jar")),
+                "the client jar must land inside the modded version directory");
+        assertFalse(planned.plan().files().stream()
+                        .anyMatch(f -> f.relativePath().startsWith("versions/1.20.1/")),
+                "mod loader plans must not install a duplicate standalone vanilla entry");
+        assertEquals(1, planned.plan().steps().size(),
+                "only one merged version JSON write step is emitted for a standalone mod-loader install");
+        InstallPlan.WriteTextStep step = (InstallPlan.WriteTextStep) planned.plan().steps().get(0);
+        assertEquals("versions/fabric-loader-0.16.10-1.20.1/fabric-loader-0.16.10-1.20.1.json",
+                step.relativePath());
+    }
+
+    @Test
+    @DisplayName("mod loader plans merge vanilla metadata into a self-contained profile and redirect {MINECRAFT_JAR}")
+    void modLoaderMergesJsonAndRedirectsClientJar() throws Exception {
+        InstallPlanner planner =
+                new InstallPlanner(new Rule.Platform("windows", "x86_64", "10"), Rule.FeatureSet.none());
+        String vanillaWithLogging = """
+                {
+                  "id": "1.20.1",
+                  "type": "release",
+                  "mainClass": "net.minecraft.client.main.Main",
+                  "assets": "5",
+                  "assetIndex": {"id": "5", "url": "https://example.invalid/5.json", "sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size": 10},
+                  "downloads": {"client": {"url": "https://example.invalid/client.jar", "sha1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "size": 20}},
+                  "logging": {"client": {"argument": "-Dlog4j.configurationFile=${path}", "file": {"id": "client-1.12.xml"}}},
+                  "arguments": {"game": ["--username", "${auth_player_name}"], "jvm": ["-cp", "${classpath}"]},
+                  "libraries": [
+                    {"name": "org.ow2.asm:asm:9.3"},
+                    {"name": "com.google.guava:guava:31.1-jre"}
+                  ]
+                }
+                """;
+        String forgeProfile = """
+                {
+                  "id": "1.20.1-forge-47.4.0",
+                  "inheritsFrom": "1.20.1",
+                  "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+                  "logging": {},
+                  "arguments": {"game": ["--launchTarget", "forgeclient"], "jvm": ["-DignoreList=test"]},
+                  "libraries": [
+                    {"name": "org.ow2.asm:asm:9.7.1"}
+                  ]
+                }
+                """;
+        InstallPlan.ProcessorStep processor = new InstallPlan.ProcessorStep(
+                "jarsplitter",
+                "libraries/net/minecraftforge/jarsplitter/1.0/jarsplitter-1.0.jar",
+                List.of(),
+                List.of(new InstallPlan.ProcArg.GameFile("versions/1.20.1/1.20.1.jar")),
+                List.of(),
+                null);
+        LoaderProvider.LoaderAddition addition = new LoaderProvider.LoaderAddition(
+                List.of(),
+                List.of(
+                        new InstallPlan.WriteTextStep(
+                                "versions/1.20.1-forge-47.4.0/1.20.1-forge-47.4.0.json",
+                                forgeProfile,
+                                Note.of("step.writeLoaderJson", "Forge")),
+                        processor),
+                17);
+
+        var planned = planner.plan(GAME_DIR, "1.20.1", VersionJson.parse(vanillaWithLogging), vanillaWithLogging, null,
+                LoaderId.FORGE, stubProvider("1.20.1-forge-47.4.0"), "47.4.0", addition);
+
+        InstallPlan.WriteTextStep written = (InstallPlan.WriteTextStep) planned.plan().steps().get(0);
+        var node = io.github.mcxz.app.metadata.MetadataMapper.mapper().readTree(written.content());
+        assertEquals("1.20.1-forge-47.4.0", node.get("id").asText());
+        assertEquals("1.20.1", node.get("clientVersion").asText());
+        assertFalse(node.has("inheritsFrom"), "merged profile must not require a separate vanilla directory");
+        assertEquals("cpw.mods.bootstraplauncher.BootstrapLauncher", node.get("mainClass").asText());
+        assertTrue(node.get("logging").has("client"), "empty loader logging object must not clobber vanilla logging");
+        assertEquals(4, node.get("arguments").get("game").size());
+        assertEquals(3, node.get("arguments").get("jvm").size());
+        assertEquals("org.ow2.asm:asm:9.7.1", node.get("libraries").get(0).get("name").asText());
+        assertEquals("com.google.guava:guava:31.1-jre", node.get("libraries").get(1).get("name").asText());
+        assertEquals(2, node.get("libraries").size(), "loader asm should supersede older vanilla asm");
+
+        InstallPlan.ProcessorStep mappedProcessor = (InstallPlan.ProcessorStep) planned.plan().steps().get(1);
+        assertEquals("versions/1.20.1-forge-47.4.0/1.20.1-forge-47.4.0.jar",
+                ((InstallPlan.ProcArg.GameFile) mappedProcessor.arguments().get(0)).relativePath());
     }
 
     @Test

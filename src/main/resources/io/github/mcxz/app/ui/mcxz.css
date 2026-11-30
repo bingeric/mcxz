@@ -1,141 +1,460 @@
 /*
- * MCXZ installer theme.
- *
- * Deliberately small: the window has one job, so the styling only separates the
- * two panes and gives the progress area enough weight to be read at a glance.
- * Colours are chosen to stay legible on both light and dark platform themes, so
- * the app does not need to detect the system theme.
+ * MCXZ modern card-based JavaFX theme.
  */
 
 .root {
-    -fx-font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -fx-font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
     -fx-font-size: 13px;
-    -fx-background-color: #f6f7f9;
+    -fx-background-color: #f3f5f8;
+    -fx-text-fill: #0f172a;
+}
+
+.app-root {
+    -fx-background-color: #f3f5f8;
+}
+
+/* --- Header bar --------------------------------------------------------- */
+
+.header-bar {
+    -fx-background-color: #ffffff;
+    -fx-border-color: transparent transparent #e2e8f0 transparent;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 10 16 10 16;
 }
 
 .app-title {
-    -fx-font-size: 26px;
+    -fx-font-size: 17px;
     -fx-font-weight: bold;
-    -fx-text-fill: #1b3a5c;
+    -fx-text-fill: #0f172a;
 }
 
 .app-subtitle {
+    -fx-font-size: 11.5px;
+    -fx-text-fill: #64748b;
+}
+
+.header-control-label {
     -fx-font-size: 12px;
-    -fx-text-fill: #667085;
+    -fx-text-fill: #475569;
+}
+
+/* --- Cards & panels ----------------------------------------------------- */
+
+.card {
+    -fx-background-color: #ffffff;
+    -fx-background-radius: 10;
+    -fx-border-color: #e2e8f0;
+    -fx-border-radius: 10;
+    -fx-border-width: 1;
+    -fx-padding: 12 14 12 14;
+    -fx-effect: dropshadow(gaussian, rgba(15, 23, 42, 0.04), 8, 0.1, 0, 2);
+}
+
+.card-subtle {
+    -fx-background-color: #f8fafc;
+    -fx-background-radius: 8;
+    -fx-border-color: #e2e8f0;
+    -fx-border-radius: 8;
+    -fx-border-width: 1;
+    -fx-padding: 10 12 10 12;
 }
 
 .section-title {
     -fx-font-size: 14px;
     -fx-font-weight: bold;
-    -fx-text-fill: #243b53;
+    -fx-text-fill: #0f172a;
 }
 
-.version-type {
-    -fx-font-size: 11px;
-    -fx-text-fill: #8a94a6;
-    -fx-background-color: #eef1f5;
-    -fx-background-radius: 3;
-    -fx-padding: 1 5 1 5;
+.muted {
+    -fx-font-size: 12px;
+    -fx-text-fill: #64748b;
 }
 
-.plan-summary {
-    -fx-font-size: 13px;
-    -fx-text-fill: #243b53;
+.hint-path {
+    -fx-font-size: 12px;
+    -fx-text-fill: #334155;
+    -fx-font-family: "Consolas", "JetBrains Mono", "Cascadia Mono", monospace;
+}
+
+.card-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.card-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
+/* --- Inputs & combo boxes ----------------------------------------------- */
+
+.text-field {
     -fx-background-color: #ffffff;
+    -fx-background-radius: 7;
+    -fx-border-color: #cbd5e1;
+    -fx-border-radius: 7;
+    -fx-border-width: 1;
+    -fx-padding: 5 10 5 10;
+    -fx-text-fill: #0f172a;
+}
+
+.combo-box {
+    -fx-background-color: #ffffff;
+    -fx-background-radius: 7;
+    -fx-border-color: #cbd5e1;
+    -fx-border-radius: 7;
+    -fx-border-width: 1;
+    -fx-padding: 1 6 1 2;
+}
+
+.text-field:focused, .combo-box:focused, .combo-box:showing {
+    -fx-border-color: #16a34a;
+    -fx-effect: dropshadow(gaussian, rgba(22, 163, 74, 0.18), 4, 0, 0, 0);
+}
+
+.combo-box > .list-cell {
+    -fx-padding: 4 6 4 8;
+    -fx-background-color: transparent;
+    -fx-text-fill: #0f172a;
+}
+
+.combo-box-popup .list-view {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #cbd5e1;
+    -fx-border-radius: 7;
+    -fx-background-radius: 7;
+    -fx-padding: 4;
+}
+
+.combo-box-popup .list-view .list-cell {
+    -fx-background-color: #ffffff;
+    -fx-text-fill: #0f172a;
+    -fx-padding: 6 10 6 10;
+    -fx-background-radius: 5;
+}
+
+.combo-box-popup .list-view .list-cell:filled:hover {
+    -fx-background-color: #f1f5f9;
+    -fx-text-fill: #0f172a;
+}
+
+.combo-box-popup .list-view .list-cell:filled:selected,
+.combo-box-popup .list-view .list-cell:filled:selected:hover {
+    -fx-background-color: #dcfce7;
+    -fx-text-fill: #14532d;
+}
+
+/* --- Buttons ------------------------------------------------------------ */
+
+.button {
+    -fx-background-color: #f1f5f9;
+    -fx-text-fill: #1e293b;
+    -fx-font-weight: 600;
+    -fx-background-radius: 7;
+    -fx-border-color: #cbd5e1;
+    -fx-border-radius: 7;
+    -fx-border-width: 1;
+    -fx-padding: 6 14 6 14;
+    -fx-cursor: hand;
+}
+
+.button:hover {
+    -fx-background-color: #e2e8f0;
+}
+
+.button:pressed {
+    -fx-background-color: #cbd5e1;
+}
+
+.button:disabled {
+    -fx-opacity: 0.55;
+    -fx-cursor: default;
+}
+
+.button-secondary {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #cbd5e1;
+    -fx-text-fill: #334155;
+}
+
+.button-secondary:hover {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: #94a3b8;
+}
+
+.button-small {
+    -fx-padding: 4 10 4 10;
+    -fx-font-size: 12px;
+}
+
+.button-icon {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #64748b;
+    -fx-padding: 4 8 4 8;
+}
+
+.button-icon:hover {
+    -fx-background-color: #f1f5f9;
+    -fx-text-fill: #0f172a;
+}
+
+.button-primary {
+    -fx-background-color: #16a34a;
+    -fx-border-color: #15803d;
+    -fx-text-fill: #ffffff;
+    -fx-font-weight: bold;
+    -fx-padding: 8 22 8 22;
+    -fx-font-size: 13.5px;
+}
+
+.button-primary:hover {
+    -fx-background-color: #15803d;
+}
+
+.button-primary:pressed {
+    -fx-background-color: #166534;
+}
+
+.button-cancel {
+    -fx-background-color: #dc2626;
+    -fx-border-color: #b91c1c;
+    -fx-text-fill: #ffffff;
+    -fx-font-weight: bold;
+    -fx-padding: 8 22 8 22;
+    -fx-font-size: 13.5px;
+}
+
+.button-cancel:hover {
+    -fx-background-color: #b91c1c;
+}
+
+/* --- Version category pill tabs ----------------------------------------- */
+
+.pill-tab {
+    -fx-background-color: #f1f5f9;
+    -fx-text-fill: #475569;
+    -fx-border-color: transparent;
+    -fx-background-radius: 16;
+    -fx-border-radius: 16;
+    -fx-padding: 4 12 4 12;
+    -fx-font-size: 12px;
+    -fx-font-weight: 600;
+    -fx-cursor: hand;
+}
+
+.pill-tab:hover {
+    -fx-background-color: #e2e8f0;
+    -fx-text-fill: #0f172a;
+}
+
+.pill-tab:selected,
+.pill-tab:selected:hover {
+    -fx-background-color: #16a34a;
+    -fx-text-fill: #ffffff;
+}
+
+/* --- Loader radio cards ------------------------------------------------- */
+
+.loader-choice {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: #e2e8f0;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 7 12 7 12;
+    -fx-font-weight: 600;
+    -fx-text-fill: #0f172a;
+    -fx-cursor: hand;
+}
+
+.loader-choice:selected,
+.loader-choice:selected:hover {
+    -fx-background-color: #f0fdf4;
+    -fx-border-color: #16a34a;
+    -fx-text-fill: #14532d;
+}
+
+.check-box {
+    -fx-text-fill: #0f172a;
+}
+
+/* --- Version list & badges ---------------------------------------------- */
+
+.version-list {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #e2e8f0;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 3;
+}
+
+.version-list .list-cell {
+    -fx-background-color: transparent;
     -fx-background-radius: 6;
-    -fx-border-color: #dbe2ea;
-    -fx-border-radius: 6;
-    -fx-padding: 10;
+    -fx-padding: 7 10 7 10;
+    -fx-text-fill: #0f172a;
+}
+
+.version-list .list-cell:filled:hover {
+    -fx-background-color: #f1f5f9;
+}
+
+.version-list .list-cell:filled:selected {
+    -fx-background-color: #dcfce7;
+    -fx-text-fill: #14532d;
+}
+
+.version-cell-id {
+    -fx-font-weight: bold;
+    -fx-font-size: 13px;
+    -fx-text-fill: #0f172a;
+}
+
+.version-cell-date {
+    -fx-font-size: 11.5px;
+    -fx-text-fill: #64748b;
+    -fx-font-family: "Consolas", "Cascadia Mono", monospace;
+}
+
+.badge {
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 2 8 2 8;
+    -fx-background-radius: 10;
+}
+
+.badge-release {
+    -fx-background-color: #dcfce7;
+    -fx-text-fill: #166534;
+}
+
+.badge-snapshot {
+    -fx-background-color: #fef3c7;
+    -fx-text-fill: #92400e;
+}
+
+.badge-old {
+    -fx-background-color: #e2e8f0;
+    -fx-text-fill: #475569;
+}
+
+.badge-installed {
+    -fx-background-color: #dbeafe;
+    -fx-text-fill: #1e40af;
+}
+
+/* --- Footer & progress bar ---------------------------------------------- */
+
+.footer-bar {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #e2e8f0 transparent transparent transparent;
+    -fx-border-width: 1 0 0 0;
+    -fx-padding: 10 16 12 16;
+}
+
+.status-label {
+    -fx-font-weight: bold;
+    -fx-font-size: 13px;
+    -fx-text-fill: #0f172a;
+}
+
+.step-label {
+    -fx-font-size: 12px;
+    -fx-text-fill: #475569;
 }
 
 .progress-bar {
-    -fx-accent: #2f6fdd;
+    -fx-pref-height: 10;
+    -fx-min-height: 10;
 }
 
 .progress-bar > .track {
-    -fx-background-color: #e3e8ef;
-    -fx-background-radius: 4;
+    -fx-background-color: #e2e8f0;
+    -fx-background-radius: 5;
 }
 
 .progress-bar > .bar {
-    -fx-background-radius: 4;
-    -fx-padding: 5;
-}
-
-.button {
+    -fx-background-color: linear-gradient(to right, #22c55e, #16a34a);
     -fx-background-radius: 5;
-    -fx-padding: 5 14 5 14;
+    -fx-background-insets: 0;
 }
 
-.button:default {
-    -fx-base: #2f6fdd;
-}
+/* --- Dialogs & Log window ----------------------------------------------- */
 
-.list-view {
+.dialog-pane {
     -fx-background-color: #ffffff;
-    -fx-background-radius: 6;
-    -fx-border-color: #dbe2ea;
+}
+
+.dialog-pane .header-panel {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: transparent transparent #e2e8f0 transparent;
+    -fx-border-width: 0 0 1 0;
+}
+
+.dialog-warning {
+    -fx-background-color: #fffbeb;
+    -fx-border-color: #fde68a;
     -fx-border-radius: 6;
-}
-
-.list-cell:filled:selected {
-    -fx-background-color: #2f6fdd;
-}
-
-.list-cell:filled:selected .label {
-    -fx-text-fill: white;
-}
-
-.text-area {
     -fx-background-radius: 6;
-    -fx-border-color: #dbe2ea;
-    -fx-border-radius: 6;
+    -fx-padding: 8 10 8 10;
+    -fx-text-fill: #92400e;
+    -fx-font-size: 12px;
 }
 
-/* Version group tabs. Flat toggle buttons rather than a TabPane: a TabPane
-   brings its own content region, borders and focus ring, all of which fight a
-   one-line filter bar. This is a row of labels that happen to be stateful. */
-.category-bar {
-    -fx-padding: 0 0 2 0;
+.summary-question {
+    -fx-font-weight: bold;
+    -fx-text-fill: #0f172a;
 }
 
-.category-tab {
-    -fx-background-color: transparent;
-    -fx-background-radius: 5;
-    -fx-border-color: transparent;
-    -fx-border-radius: 5;
-    -fx-padding: 4 10 4 10;
-    -fx-text-fill: #475467;
-}
-
-.category-tab:hover {
-    -fx-background-color: #eaeef4;
-}
-
-.category-tab:selected {
-    -fx-background-color: #2f6fdd;
-    -fx-text-fill: white;
-}
-
-.category-tab:selected:hover {
-    -fx-background-color: #2a63c6;
-}
-
-/* The menu bar sits above the form on a slightly darker strip so it reads as
-   chrome rather than as the first row of the form. */
-.app-menu {
-    -fx-background-color: #eef1f5;
-    -fx-padding: 0 2 0 0;
-}
-
-/* The log window. A monospaced face here, unlike the rest of the app: log lines
-   are aligned columns of a timestamp, a level and a thread name, and only a
-   fixed-width font keeps those readable while scrolling. */
 .log-root {
-    -fx-background-color: #ffffff;
+    -fx-background-color: #f1f5f9;
+}
+
+.log-toolbar {
+    -fx-padding: 0 0 8 0;
 }
 
 .log-area {
-    -fx-font-family: "Consolas", "Menlo", "DejaVu Sans Mono", monospace;
-    -fx-font-size: 11px;
+    -fx-font-family: "Consolas", "JetBrains Mono", "Cascadia Mono", monospace;
+    -fx-font-size: 12px;
+    -fx-control-inner-background: #0f172a;
+    -fx-text-fill: #e2e8f0;
+    -fx-highlight-fill: #2563eb;
+    -fx-highlight-text-fill: #ffffff;
+    -fx-background-radius: 8;
+    -fx-border-color: #334155;
+    -fx-border-radius: 8;
+}
+
+.menu-bar {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: transparent transparent #e2e8f0 transparent;
+    -fx-border-width: 0 0 1 0;
+}
+
+.menu-bar .label {
+    -fx-text-fill: #0f172a;
+}
+
+.menu-bar .menu:hover,
+.menu-bar .menu:showing {
+    -fx-background-color: #e2e8f0;
+}
+
+.menu-bar .menu:hover > .label,
+.menu-bar .menu:showing > .label {
+    -fx-text-fill: #0f172a;
+}
+
+.menu-item .label {
+    -fx-text-fill: #0f172a;
+}
+
+.menu-item:focused {
+    -fx-background-color: #dcfce7;
+}
+
+.menu-item:focused > .label {
+    -fx-text-fill: #14532d;
 }

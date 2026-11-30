@@ -183,29 +183,29 @@ public final class DefaultSourceResolver implements SourceResolver {
      * matched; everything else is left alone, which is why a library URL that
      * points at an unknown Maven host still works when the mirror is enabled.
      */
-    private static final Map<String, String[]> RETARGET_RULES = new LinkedHashMap<>();
+    private static final Map<String, String> RETARGET_RULES = new LinkedHashMap<>();
 
     static {
         // Mojang's asset CDN uses a two-character shard directory that BMCLAPI
         // serves verbatim under /assets.
         RETARGET_RULES.put("https://resources.download.minecraft.net/",
-                new String[] {"https://bmclapi2.bangbang93.com/assets/"});
+                "https://bmclapi2.bangbang93.com/assets/");
         // Libraries on Mojang's CDN are pure Maven paths under /maven.
         RETARGET_RULES.put("https://libraries.minecraft.net/",
-                new String[] {"https://bmclapi2.bangbang93.com/maven/"});
+                "https://bmclapi2.bangbang93.com/maven/");
         // Forge Maven: verified for forge artifacts and their transitive deps.
         RETARGET_RULES.put("https://maven.minecraftforge.net/",
-                new String[] {"https://bmclapi2.bangbang93.com/maven/"});
+                "https://bmclapi2.bangbang93.com/maven/");
         // Fabric Maven: the official host is frequently unreachable from some
         // networks while the mirror serves the same Maven layout. Verified for
         // fabric-loader, intermediary, sponge-mixin and org/ow2/asm.
         RETARGET_RULES.put("https://maven.fabricmc.net/",
-                new String[] {"https://bmclapi2.bangbang93.com/maven/"});
+                "https://bmclapi2.bangbang93.com/maven/");
         // Quilt Maven: verified for org/quiltmc/quilt-loader, hashed and
         // quilt-json5. Quilt's metadata itself is NOT mirrored (the /quilt-meta
         // route 404s), but the artifact repository is.
         RETARGET_RULES.put("https://maven.quiltmc.org/repository/release/",
-                new String[] {"https://bmclapi2.bangbang93.com/maven/"});
+                "https://bmclapi2.bangbang93.com/maven/");
         // Piston metadata is served under /version/{id}/json, a different shape,
         // so it is handled by resolve() rather than by prefix substitution.
     }
@@ -395,23 +395,7 @@ public final class DefaultSourceResolver implements SourceResolver {
             // Not a verified mirror route: refuse rather than guess a URL shape.
             return Optional.empty();
         }
-        String tail = path;
-        if (group.equals("fabric/meta")) {
-            // Requests look like "v2/versions/loader/..." and the mirror serves the
-            // same tail under fabric-meta.
-            tail = path;
-        } else if (group.equals("forge/meta")) {
-            // Requests look like "minecraft/1.20.1"; mirror serves forge/minecraft/1.20.1.
-            tail = path;
-        } else if (group.equals("forge/maven")) {
-            tail = path;
-        } else if (group.equals("minecraft/library")) {
-            tail = path;
-        } else if (group.equals("minecraft/asset")) {
-            tail = path;
-        } else if (group.equals("minecraft/manifest")) {
-            tail = "";
-        }
+        String tail = "minecraft/manifest".equals(group) ? "" : path;
         String base = "https://bmclapi2.bangbang93.com/" + route;
         return Optional.of(URI.create(tail.isEmpty() ? base : base + "/" + tail));
     }
@@ -423,11 +407,10 @@ public final class DefaultSourceResolver implements SourceResolver {
         }
         String url = absolute.toString();
         if (source == BMCLAPI) {
-            for (Map.Entry<String, String[]> rule : RETARGET_RULES.entrySet()) {
+            for (Map.Entry<String, String> rule : RETARGET_RULES.entrySet()) {
                 String prefix = rule.getKey();
                 if (url.startsWith(prefix)) {
-                    String replacement = rule.getValue()[0];
-                    return Optional.of(URI.create(replacement + url.substring(prefix.length())));
+                    return Optional.of(URI.create(rule.getValue() + url.substring(prefix.length())));
                 }
             }
         }

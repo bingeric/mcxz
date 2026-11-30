@@ -96,6 +96,78 @@ public final class GameDirectory {
         return resolve("assets");
     }
 
+    /**
+     * Resolves the effective {@code .minecraft} root from a user-selected directory.
+     *
+     * <p>When {@code autoCreateDotMinecraft} is enabled, a parent folder such as
+     * {@code D:\Games} automatically resolves to {@code D:\Games\.minecraft} unless
+     * the folder is already named {@code .minecraft} or already looks like an
+     * existing Minecraft game directory.
+     */
+    public static Path resolveTargetRoot(Path chosen, boolean autoCreateDotMinecraft) {
+        if (chosen == null) {
+            return null;
+        }
+        Path normalized = chosen.toAbsolutePath().normalize();
+        if (!autoCreateDotMinecraft) {
+            return normalized;
+        }
+        Path fileName = normalized.getFileName();
+        if (fileName != null && ".minecraft".equalsIgnoreCase(fileName.toString())) {
+            return normalized;
+        }
+        if (looksLikeMinecraftRoot(normalized)) {
+            return normalized;
+        }
+        return normalized.resolve(".minecraft").normalize();
+    }
+
+    /**
+     * Returns whether {@code dir} already resembles an initialized Minecraft
+     * game directory.
+     */
+    public static boolean looksLikeMinecraftRoot(Path dir) {
+        if (dir == null || !Files.isDirectory(dir)) {
+            return false;
+        }
+        if (Files.isDirectory(dir.resolve("versions"))
+                || Files.isRegularFile(dir.resolve("launcher_profiles.json"))) {
+            return true;
+        }
+        return Files.isDirectory(dir.resolve("assets"))
+                && Files.isDirectory(dir.resolve("libraries"));
+    }
+
+    /**
+     * Lists version IDs already installed under {@code versions/<id>/<id>.json},
+     * sorted alphabetically.
+     */
+    public static java.util.List<String> listInstalledVersions(Path gameDirectory) {
+        if (gameDirectory == null) {
+            return java.util.List.of();
+        }
+        Path versionsDir = gameDirectory.resolve("versions");
+        if (!Files.isDirectory(versionsDir)) {
+            return java.util.List.of();
+        }
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        try (var entries = Files.list(versionsDir)) {
+            entries.filter(Files::isDirectory).forEach(dir -> {
+                Path name = dir.getFileName();
+                if (name != null) {
+                    String id = name.toString();
+                    if (Files.isRegularFile(dir.resolve(id + ".json"))) {
+                        ids.add(id);
+                    }
+                }
+            });
+        } catch (IOException ignored) {
+            return java.util.List.of();
+        }
+        java.util.Collections.sort(ids);
+        return java.util.List.copyOf(ids);
+    }
+
     @Override
     public String toString() {
         return "GameDirectory[" + root + "]";

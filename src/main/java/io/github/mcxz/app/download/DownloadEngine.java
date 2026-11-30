@@ -90,7 +90,9 @@ public final class DownloadEngine {
     /** Builds an engine backed by a real {@link HttpFetcher}-based downloader. */
     public static DownloadEngine create(
             SourceResolver resolver, AppLogger logger, int concurrency, String userAgent) {
-        FileDownloader downloader = new FileDownloader(HttpClients.createDefault(), userAgent);
+        var client = HttpClients.createDefault();
+        FileDownloader downloader = new FileDownloader(client, userAgent);
+        HttpFetcher fetcher = new HttpFetcher(client, Duration.ofSeconds(30), userAgent);
         return new DownloadEngine(
                 new HttpClientFacade() {
                     @Override
@@ -105,7 +107,7 @@ public final class DownloadEngine {
 
                     @Override
                     public int statusOf(URI url) {
-                        return HttpFetcher.create(userAgent).statusOf(url);
+                        return fetcher.statusOf(url);
                     }
                 },
                 resolver,
@@ -154,6 +156,39 @@ public final class DownloadEngine {
             StagingArea staging,
             Map<String, DownloadTask> tasks,
             AtomicBoolean cancelled) {
+        return downloadAll(files, gameDirectory, staging, tasks, cancelled, (java.util.function.Consumer<String>) null);
+    }
+
+    /**
+     * Downloads every file in {@code files} into {@code gameDirectory}, invoking
+     * {@code onProgress} whenever any task advances or reaches a terminal state.
+     *
+     * <p>Returns normally even when files fail; inspect {@link BatchResult#failures()}.
+     */
+    public BatchResult downloadAll(
+            List<ManagedFile> files,
+            GameDirectory gameDirectory,
+            StagingArea staging,
+            Map<String, DownloadTask> tasks,
+            AtomicBoolean cancelled,
+            Runnable onProgress) {
+        java.util.function.Consumer<String> consumer =
+                onProgress == null ? null : ignored -> onProgress.run();
+        return downloadAll(files, gameDirectory, staging, tasks, cancelled, consumer);
+    }
+
+    /**
+     * Downloads every file in {@code files} into {@code gameDirectory}, invoking
+     * {@code onFileProgress} with the active file name whenever any task advances
+     * or reaches a terminal state.
+     */
+    public BatchResult downloadAll(
+            List<ManagedFile> files,
+            GameDirectory gameDirectory,
+            StagingArea staging,
+            Map<String, DownloadTask> tasks,
+            AtomicBoolean cancelled,
+            java.util.function.Consumer<String> onFileProgress) {
 
         Objects.requireNonNull(files, "files");
         Objects.requireNonNull(gameDirectory, "gameDirectory");
@@ -179,7 +214,8 @@ public final class DownloadEngine {
             List<Future<?>> futures = new ArrayList<>(unique.size());
             for (ManagedFile file : unique) {
                 futures.add(pool.submit(() -> {
-                    Outcome outcome = downloadOne(file, gameDirectory, staging, tasks, cancelled);
+                    Outcome outcome = downloadOne(
+                            file, gameDirectory, staging, tasks, cancelled, onFileProgress);
                     synchronized (completed) {
                         switch (outcome.kind()) {
                             case COMPLETED -> {
@@ -190,6 +226,7 @@ public final class DownloadEngine {
                             case FAILED -> failures.put(file.relativePath(), outcome.error());
                         }
                     }
+                    notifyProgress(onFileProgress, file.fileName());
                 }));
             }
             for (int index = 0; index < futures.size(); index++) {
@@ -260,7 +297,8 @@ public final class DownloadEngine {
             GameDirectory gameDirectory,
             StagingArea staging,
             Map<String, DownloadTask> tasks,
-            AtomicBoolean cancelled) {
+            AtomicBoolean cancelled,
+            java.util.function.Consumer<String> onFileProgress) {
 
         // Look the task up by the same key the caller used to build the map.
         // Installer.createTasks() keys by deduplicationKey(), so looking up by
@@ -320,9 +358,11 @@ public final class DownloadEngine {
                 if (cancelled != null && cancelled.get()) {
                     return fail(task, new AppError(ErrorType.CANCELLED, "err.cancelled", "cancelled"));
                 }
+                long plannedSize = file.integrity().hasSize() ? file.integrity().size() : -1L;
                 if (task != null) {
                     if (attempt > 1) {
                         task.reportAttempt(attempt);
+                        task.reportBytes(0, plannedSize);
                     }
                     if (task.state() == TaskState.PENDING) {
                         task.transitionTo(TaskState.QUEUED);
@@ -340,8 +380,9 @@ public final class DownloadEngine {
                             temp,
                             total -> {
                                 if (task != null) {
-                                    task.reportBytes(total, file.integrity().size());
+                                    task.reportBytes(total, plannedSize);
                                 }
+                                notifyProgress(onFileProgress, file.fileName());
                             },
                             cancelled);
 
@@ -356,6 +397,9 @@ public final class DownloadEngine {
                         }
                         if (file.executable()) {
                             markExecutable(target);
+                        }
+                        if (task != null) {
+                            task.reportBytes(outcome.bytes(), plannedSize);
                         }
                         markSucceeded(task);
                         return Outcome.completed(outcome.bytes());
@@ -564,6 +608,13 @@ public final class DownloadEngine {
     /** Exposed for tests: the retry budget per file. */
     public static int maxAttempts() {
         return MAX_ATTEMPTS;
+    }
+
+    private static void notifyProgress(
+            java.util.function.Consumer<String> onFileProgress, String fileName) {
+        if (onFileProgress != null) {
+            onFileProgress.accept(fileName == null ? "" : fileName);
+        }
     }
 
     public int concurrency() {

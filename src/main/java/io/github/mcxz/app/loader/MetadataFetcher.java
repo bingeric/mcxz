@@ -66,10 +66,48 @@ public interface MetadataFetcher {
                     ? new AppError(io.github.mcxz.app.domain.ErrorType.INTERNAL_ERROR,
                             "err.metadata.fetchFailed", java.util.List.<Object>of(uri.toString()), null, null)
                     : result.error();
-            MetadataIOException failure = new MetadataIOException(
+            throw new MetadataIOException(
                     error.describe(io.github.mcxz.app.i18n.Messages.ENGLISH) + " (" + uri + ")", error);
-            throw failure;
         };
+    }
+
+    /**
+     * Adapts a real HTTP fetcher with an in-memory session cache keyed by URI.
+     *
+     * <p>Large Maven indexes (e.g. Forge's 213 KB {@code maven-metadata.xml}) and
+     * companion API indexes are queried repeatedly as the user browses versions;
+     * caching them per session avoids redundant network round-trips.
+     */
+    static Caching caching(HttpFetcher fetcher) {
+        return new Caching(of(fetcher));
+    }
+
+    /** A {@link MetadataFetcher} with a clearable per-URI response cache. */
+    final class Caching implements MetadataFetcher {
+        private final MetadataFetcher delegate;
+        private final java.util.concurrent.ConcurrentHashMap<URI, String> cache =
+                new java.util.concurrent.ConcurrentHashMap<>();
+
+        private Caching(MetadataFetcher delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public String fetch(URI uri) throws IOException {
+            String cached = cache.get(uri);
+            if (cached != null) {
+                return cached;
+            }
+            String loaded = delegate.fetch(uri);
+            if (loaded != null) {
+                cache.put(uri, loaded);
+            }
+            return loaded;
+        }
+
+        public void invalidate() {
+            cache.clear();
+        }
     }
 
     /** An {@link IOException} that also carries the typed domain error. */

@@ -105,7 +105,7 @@ public final class AppContext {
 
         HttpFetcher fetcher = HttpFetcher.create(USER_AGENT);
         MetadataService metadata = new MetadataService(resolver, fetcher, logger);
-        MetadataFetcher metadataFetcher = MetadataFetcher.of(fetcher);
+        MetadataFetcher.Caching metadataFetcher = MetadataFetcher.caching(fetcher);
 
         LoaderRegistry loaders = new LoaderRegistry();
         loaders.register(new VanillaLoaderProvider());
@@ -146,7 +146,8 @@ public final class AppContext {
         ProcessRunner processRunner = new ProcessRunner(logger);
         Installer installer = new Installer(engine, processRunner, logger);
 
-        AppService service = new AppService(metadata, loaders, planner, installer, logger);
+        AppService service = new AppService(
+                metadata, loaders, planner, installer, logger, metadataFetcher::invalidate);
         logger.info("MCXZ starting, download source mode: " + mode.name());
         return new AppContext(logger, resolver, metadata, loaders, service);
     }

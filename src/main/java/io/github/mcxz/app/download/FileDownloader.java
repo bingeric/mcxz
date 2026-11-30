@@ -20,7 +20,6 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Downloads a single file into the staging area and verifies it.
@@ -32,7 +31,6 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class FileDownloader {
 
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(15);
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(60);
     /**
      * How long the body may stop producing bytes before the transfer is abandoned.
@@ -44,9 +42,7 @@ public final class FileDownloader {
      * over half an hour with a zero-byte temp file. The watchdog turns that silent
      * hang into a retryable timeout.
      */
-    private static final Duration STALL_TIMEOUT = Duration.ofSeconds(45);
-    /** How often the watchdog samples activity. */
-    private static final Duration WATCHDOG_TICK = Duration.ofSeconds(5);
+    private static final Duration STALL_TIMEOUT = StreamWatchdog.STALL_TIMEOUT;
 
     private final HttpClient client;
     private final String userAgent;
@@ -109,7 +105,7 @@ public final class FileDownloader {
             long contentLength = response.headers()
                     .firstValueAsLong("content-length")
                     .orElse(-1L);
-            if (integrity.hasSize() && contentLength > 0 && contentLength != integrity.size()) {
+            if (integrity.hasSize() && contentLength >= 0 && contentLength != integrity.size()) {
                 // The server says it will send a different number of bytes than the
                 // metadata promised. Bailing before writing avoids wasting the
                 // transfer and surfaces a mirror/mismatch problem early.
@@ -180,58 +176,40 @@ public final class FileDownloader {
             throws IOException {
         long count = 0;
         byte[] buffer = new byte[64 * 1024];
-        AtomicLong lastActivity = new AtomicLong(System.nanoTime());
-        AtomicBoolean stalled = new AtomicBoolean(false);
-        AtomicBoolean finished = new AtomicBoolean(false);
-
-        Thread watchdog = new Thread(() -> {
-            while (!finished.get()) {
-                try {
-                    Thread.sleep(WATCHDOG_TICK.toMillis());
-                } catch (InterruptedException e) {
-                    return;
+        try (StreamWatchdog watchdog = new StreamWatchdog(body, STALL_TIMEOUT, cancelled)) {
+            try (InputStream in = body;
+                    OutputStream out = Files.newOutputStream(
+                            target,
+                            StandardOpenOption.CREATE,
+                            StandardOpenOption.WRITE,
+                            StandardOpenOption.TRUNCATE_EXISTING)) {
+                int read;
+                while ((read = in.read(buffer)) >= 0) {
+                    if (cancelled != null && cancelled.get()) {
+                        return -1;
+                    }
+                    out.write(buffer, 0, read);
+                    count += read;
+                    watchdog.touch();
+                    if (progress != null) {
+                        progress.onBytes(count);
+                    }
                 }
-                if (System.nanoTime() - lastActivity.get() > STALL_TIMEOUT.toNanos()) {
-                    stalled.set(true);
-                    closeQuietly(body);
-                    return;
-                }
-            }
-        }, "mcxz-download-watchdog");
-        watchdog.setDaemon(true);
-        watchdog.start();
-
-        try (InputStream in = body;
-                OutputStream out = Files.newOutputStream(
-                        target,
-                        StandardOpenOption.CREATE,
-                        StandardOpenOption.WRITE,
-                        StandardOpenOption.TRUNCATE_EXISTING)) {
-            int read;
-            while ((read = in.read(buffer)) >= 0) {
-                if (cancelled != null && cancelled.get()) {
+                if (watchdog.cancelled() || (cancelled != null && cancelled.get())) {
                     return -1;
                 }
-                out.write(buffer, 0, read);
-                count += read;
-                lastActivity.set(System.nanoTime());
-                if (progress != null) {
-                    progress.onBytes(count);
+                if (watchdog.stalled()) {
+                    throw new StallException(count);
                 }
+            } catch (IOException e) {
+                if (watchdog.cancelled() || (cancelled != null && cancelled.get())) {
+                    return -1;
+                }
+                if (watchdog.stalled()) {
+                    throw new StallException(count);
+                }
+                throw e;
             }
-            if (stalled.get()) {
-                throw new StallException(count);
-            }
-        } catch (IOException e) {
-            if (stalled.get()) {
-                // The watchdog closed the stream; the read error is a symptom, the
-                // stall is the cause. Report the cause so the caller retries.
-                throw new StallException(count);
-            }
-            throw e;
-        } finally {
-            finished.set(true);
-            watchdog.interrupt();
         }
         return count;
     }

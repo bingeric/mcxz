@@ -32,12 +32,12 @@ public final class McxzLauncher {
     /** The actual application, kept separate so the launcher above stays trivial. */
     public static final class McxzApplication extends Application {
 
-        private static final int WINDOW_WIDTH = 960;
-        private static final int WINDOW_HEIGHT = 680;
-        private static final int MIN_WIDTH = 820;
-        private static final int MIN_HEIGHT = 560;
+        private static final int WINDOW_WIDTH = 1040;
+        private static final int WINDOW_HEIGHT = 720;
+        private static final int MIN_WIDTH = 760;
+        private static final int MIN_HEIGHT = 520;
         /** Never open taller or wider than this fraction of the usable screen. */
-        private static final double SCREEN_FILL = 0.9;
+        private static final double SCREEN_FILL = 0.92;
 
         @Override
         public void start(Stage stage) {
@@ -68,12 +68,10 @@ public final class McxzLauncher {
 
             stage.setTitle(io.github.mcxz.app.i18n.Messages.get("app.title"));
             stage.setScene(scene);
-            stage.setMinWidth(MIN_WIDTH);
-            stage.setMinHeight(MIN_HEIGHT);
             // The logical size above is a wish, not a guarantee. On a laptop panel
-            // running at 150% scaling the usable height can be under 700 logical
-            // pixels, and a window taller than the screen hides the install button
-            // and the log with no way to scroll to them.
+            // running at 150%/175% scaling the usable height can be under 650 logical
+            // pixels; fitToScreen clamps both initial and minimum dimensions to the
+            // actual usable screen area so the window never overflows off-screen.
             fitToScreen(stage);
             loadIcon(stage);
             stage.setOnCloseRequest(event -> controller.shutdown());
@@ -96,27 +94,31 @@ public final class McxzLauncher {
                     config.get(io.github.mcxz.app.runtime.UserConfig.KEY_SOURCE, "AUTO"));
         }
 
-        /** Shrinks the opening window when the usable screen area is smaller. */
+        /** Shrinks the opening window and minimum bounds when the usable screen area is smaller. */
         private void fitToScreen(Stage stage) {
             var screen = primaryScreen();
             if (screen == null) {
+                stage.setMinWidth(MIN_WIDTH);
+                stage.setMinHeight(MIN_HEIGHT);
                 return;
             }
-            // Screen.getVisualBounds() reports the panel in its own pixel grid, while
-            // a Stage is positioned and sized in logical units. At 150% scaling those
-            // differ by a factor of 1.5, so using the bounds directly made the window
-            // taller than the screen and pushed the install button and log out of
-            // reach. Divide by the output scale to get comparable numbers.
+            // Screen.getVisualBounds() already returns coordinates and dimensions in
+            // JavaFX logical pixels (DIP). Dividing by output scale would shrink the
+            // window twice on high-DPI displays and shift multi-monitor coordinates.
             var bounds = screen.getVisualBounds();
-            double scale = Math.max(1.0, screen.getOutputScaleX());
-            double usableWidth = bounds.getWidth() / scale;
-            double usableHeight = bounds.getHeight() / scale;
-            double originX = bounds.getMinX() / scale;
-            double originY = bounds.getMinY() / scale;
+            double usableWidth = bounds.getWidth();
+            double usableHeight = bounds.getHeight();
+            double originX = bounds.getMinX();
+            double originY = bounds.getMinY();
 
-            double width = Math.max(MIN_WIDTH,
+            double minWidth = Math.min(MIN_WIDTH, Math.max(480, usableWidth * 0.94));
+            double minHeight = Math.min(MIN_HEIGHT, Math.max(400, usableHeight * 0.92));
+            stage.setMinWidth(minWidth);
+            stage.setMinHeight(minHeight);
+
+            double width = Math.max(minWidth,
                     Math.min(WINDOW_WIDTH, usableWidth * SCREEN_FILL));
-            double height = Math.max(MIN_HEIGHT,
+            double height = Math.max(minHeight,
                     Math.min(WINDOW_HEIGHT, usableHeight * SCREEN_FILL));
             stage.setWidth(width);
             stage.setHeight(height);
@@ -168,12 +170,26 @@ public final class McxzLauncher {
     }
 
     /** Where the default game directory is guessed from, for the first launch. */
-    static Path defaultGameDirectory() {
+    public static Path defaultGameDirectory() {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
         String home = System.getProperty("user.home");
-        if (home == null || home.isBlank()) {
-            return Path.of(".").toAbsolutePath().normalize();
+        if (os.contains("win")) {
+            String appData = System.getenv("APPDATA");
+            if (appData != null && !appData.isBlank()) {
+                return Path.of(appData, ".minecraft").toAbsolutePath().normalize();
+            }
+            if (home != null && !home.isBlank()) {
+                return Path.of(home, "AppData", "Roaming", ".minecraft").toAbsolutePath().normalize();
+            }
+        } else if (os.contains("mac") || os.contains("darwin")) {
+            if (home != null && !home.isBlank()) {
+                return Path.of(home, "Library", "Application Support", "minecraft")
+                        .toAbsolutePath().normalize();
+            }
         }
-        Path candidate = Path.of(home, ".minecraft");
-        return Files.isDirectory(candidate) ? candidate : candidate;
+        if (home == null || home.isBlank()) {
+            return Path.of(".minecraft").toAbsolutePath().normalize();
+        }
+        return Path.of(home, ".minecraft").toAbsolutePath().normalize();
     }
 }

@@ -52,10 +52,11 @@ final class InstallVerifier {
         String versionId = plan.versionId();
         String versionJson = VanillaFileCollectorPaths.versionJsonPath(versionId);
         Path jsonPath = gameDirectory.resolve(versionJson);
+        String inheritsFrom = null;
         if (!Files.isRegularFile(jsonPath)) {
             problems.add("missing the version manifest " + versionJson);
         } else {
-            String declaredId = readVersionId(jsonPath);
+            String declaredId = readTextField(jsonPath, "id");
             if (declaredId == null) {
                 problems.add(versionJson + " is not valid JSON");
             } else if (!declaredId.equals(versionId)) {
@@ -63,6 +64,30 @@ final class InstallVerifier {
                 // invisible to a launcher, so it is worth its own message.
                 problems.add(versionJson + " declares id " + declaredId
                         + ", which does not match the directory name " + versionId);
+            }
+            inheritsFrom = readTextField(jsonPath, "inheritsFrom");
+        }
+
+        if (plan.loader().isModLoader() && inheritsFrom != null && !inheritsFrom.isBlank()) {
+            String baseJsonPath = VanillaFileCollectorPaths.versionJsonPath(inheritsFrom);
+            Path baseJson = gameDirectory.resolve(baseJsonPath);
+            if (!Files.isRegularFile(baseJson)) {
+                problems.add("missing base vanilla manifest " + baseJsonPath);
+            } else {
+                String baseDeclared = readTextField(baseJson, "id");
+                if (!inheritsFrom.equals(baseDeclared)) {
+                    problems.add(baseJsonPath + " declares id " + baseDeclared
+                            + ", expected " + inheritsFrom);
+                }
+            }
+            String baseJarPath = "versions/" + inheritsFrom + "/" + inheritsFrom + ".jar";
+            Path baseJar = gameDirectory.resolve(baseJarPath);
+            try {
+                if (!Files.isRegularFile(baseJar) || Files.size(baseJar) == 0L) {
+                    problems.add("missing or empty base vanilla jar " + baseJarPath);
+                }
+            } catch (IOException e) {
+                problems.add(baseJarPath + " cannot be read");
             }
         }
 
@@ -77,7 +102,7 @@ final class InstallVerifier {
                     }
                     if (output.hasHash()) {
                         String actual = sha1OrNull(path);
-                        if (actual != null && !actual.equalsIgnoreCase(output.sha1())) {
+                        if (actual == null || !actual.equalsIgnoreCase(output.sha1())) {
                             problems.add(output.relativePath() + " failed content verification");
                         }
                     }
@@ -87,8 +112,12 @@ final class InstallVerifier {
 
         for (ManagedFile file : plan.files()) {
             Path path = gameDirectory.resolve(file.relativePath());
+            if (!Files.isRegularFile(path)) {
+                problems.add("missing required file " + file.relativePath());
+                continue;
+            }
             FileIntegrity integrity = file.integrity();
-            if (integrity.hasSize() && Files.isRegularFile(path)) {
+            if (integrity.hasSize()) {
                 try {
                     long size = Files.size(path);
                     if (size != integrity.size()) {
@@ -111,20 +140,24 @@ final class InstallVerifier {
         }
         return AppError.translated(ErrorType.VERIFICATION_FAILED,
                 "err.install.verifyFailed",
-                problems.size(),
+                List.of(problems.size()),
                 detail);
     }
 
     /** Reads the top-level {@code id} of a version JSON, or {@code null}. */
-    private static String readVersionId(Path jsonPath) {
+    static String readVersionId(Path jsonPath) {
+        return readTextField(jsonPath, "id");
+    }
+
+    private static String readTextField(Path jsonPath, String fieldName) {
         try {
             var mapper = io.github.mcxz.app.metadata.MetadataMapper.mapper();
             var node = mapper.readTree(Files.readString(jsonPath, java.nio.charset.StandardCharsets.UTF_8));
             if (node == null || !node.isObject()) {
                 return null;
             }
-            var id = node.get("id");
-            return id == null || !id.isTextual() ? null : id.asText();
+            var field = node.get(fieldName);
+            return field == null || !field.isTextual() ? null : field.asText();
         } catch (IOException e) {
             return null;
         }

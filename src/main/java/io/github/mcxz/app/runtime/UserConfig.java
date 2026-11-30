@@ -54,6 +54,15 @@ public final class UserConfig {
     /** Key holding the download source policy: {@code auto}, {@code official}, or {@code mirror}. */
     public static final String KEY_SOURCE = "source";
 
+    /** Key holding the user's last selected directory. */
+    public static final String KEY_GAME_DIR = "gameDirectory";
+
+    /** Whether selecting a parent folder automatically creates a {@code .minecraft} subfolder. */
+    public static final String KEY_AUTO_DOT_MINECRAFT = "autoDotMinecraft";
+
+    /** Whether each installed version isolates its mods/saves/configs under {@code versions/<id>/}. */
+    public static final String KEY_VERSION_ISOLATION = "versionIsolation";
+
     private final Path directory;
     private final Path file;
     private final Properties values = new Properties();
@@ -171,6 +180,21 @@ public final class UserConfig {
             if (candidate.name().equalsIgnoreCase(raw)) {
                 return candidate;
             }
+        }
+        return fallback;
+    }
+
+    /** Reads a boolean setting, returning {@code fallback} when absent or unrecognised. */
+    public boolean getBoolean(String key, boolean fallback) {
+        String raw = get(key, null);
+        if (raw == null) {
+            return fallback;
+        }
+        if ("true".equalsIgnoreCase(raw)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(raw)) {
+            return false;
         }
         return fallback;
     }

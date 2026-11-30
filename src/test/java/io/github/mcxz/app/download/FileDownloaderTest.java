@@ -207,6 +207,74 @@ class FileDownloaderTest {
                         "a 404 must not leave a temp file behind"));
     }
 
+    @Test
+    @DisplayName("a zero content-length contradicts a non-empty expected size")
+    void zeroContentLengthIsRefusedEarly() {
+        FakeClient client = FakeClient.ok(new byte[0]);
+
+        FileDownloader.Outcome outcome = downloader(client).download(
+                URL, FileIntegrity.ofSha1(3, ABC_SHA1), tempFile, null, cancelled);
+
+        assertFalse(outcome.ok());
+        assertEquals(ErrorType.CHECKSUM_MISMATCH, outcome.error().type());
+        assertTrue(outcome.error().detail().contains("got 0"));
+    }
+
+    @Test
+    @DisplayName("a blocked stream unblocks promptly when cancelled")
+    void blockedStreamUnblocksOnCancel() {
+        java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
+        java.io.InputStream blockingStream = new java.io.InputStream() {
+            @Override
+            public int read() throws IOException {
+                try {
+                    closed.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new IOException("stream closed");
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                return read();
+            }
+
+            @Override
+            public void close() {
+                closed.countDown();
+            }
+        };
+        HttpClient blockingClient = new FakeClient(200, new byte[0], false) {
+            @Override
+            @SuppressWarnings("unchecked")
+            public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler) {
+                return (HttpResponse<T>) new FakeResponse<>(
+                        200, request, HttpHeaders.of(Map.of(), (k, v) -> true), blockingStream, request.uri());
+            }
+        };
+        Thread canceller = new Thread(() -> {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            cancelled.set(true);
+        });
+        canceller.setDaemon(true);
+        canceller.start();
+
+        long start = System.nanoTime();
+        FileDownloader.Outcome outcome = downloader(blockingClient).download(
+                URL, FileIntegrity.UNKNOWN, tempFile, null, cancelled);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+
+        assertFalse(outcome.ok());
+        assertEquals(ErrorType.CANCELLED, outcome.error().type());
+        assertTrue(elapsedMs < 5_000L,
+                "cancellation should unblock promptly instead of waiting 45s, took " + elapsedMs + "ms");
+    }
+
     // ------------------------------------------------------------------
     // Helpers.
     // ------------------------------------------------------------------
@@ -227,7 +295,7 @@ class FileDownloaderTest {
      * <p>Overriding {@code send} is the whole point: {@link FileDownloader} only
      * takes a client, so this keeps the test hermetic without a mocking framework.
      */
-    private static final class FakeClient extends HttpClient {
+    private static class FakeClient extends HttpClient {
 
         private final int status;
 
@@ -237,7 +305,7 @@ class FileDownloaderTest {
 
         private final AtomicInteger requests = new AtomicInteger();
 
-        private FakeClient(int status, byte[] body, boolean contentLengthHeader) {
+        protected FakeClient(int status, byte[] body, boolean contentLengthHeader) {
             this.status = status;
             this.body = body;
             this.contentLengthHeader = contentLengthHeader;

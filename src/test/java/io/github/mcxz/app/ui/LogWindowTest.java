@@ -106,4 +106,17 @@ class LogWindowTest {
     void unshownWindowIsNotShowing() {
         assertFalse(new LogWindow().isShowing());
     }
+
+    @Test
+    @DisplayName("clear removes buffered lines so subsequent appends start fresh")
+    void clearRemovesBufferedLines() {
+        LogWindow window = new LogWindow();
+        window.append("first");
+        window.append("second");
+        window.clear();
+        assertEquals("", window.text());
+
+        window.append("after");
+        assertEquals("after" + System.lineSeparator(), window.text());
+    }
 }

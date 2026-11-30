@@ -157,8 +157,9 @@ class ForgeVersionDiscoveryTest {
     @DisplayName("a family does not leak into its neighbours")
     void familiesDoNotLeak() throws IOException {
         ForgeVersionDiscovery neo = discovery(NEOFORGE_METADATA, LoaderId.NEOFORGE, new ArrayList<>());
-        // 21.1.x entries must not match 1.21 (a different game version) and 21.3
+        // 21.1.x entries must not match 1.21 (which only uses 21.0.x), and 21.3
         // must not match 21.1.
+        assertEquals(List.of("21.0.167"), versionsFor(neo, "1.21"));
         assertEquals(List.of("21.1.264", "21.1.0"), versionsFor(neo, "1.21.1"));
         assertEquals(List.of("21.3.100"), versionsFor(neo, "1.21.3"));
         assertEquals(List.of(), versionsFor(neo, "1.20.1"),
