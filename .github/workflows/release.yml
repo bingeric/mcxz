@@ -58,7 +58,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       # Clean build first: the release must come from a fresh tree. `build` also
-      # re-runs the 418 unit tests, so a broken commit never produces a release.
+      # re-runs the 434 unit tests, so a broken commit never produces a release.
       - name: Build and test
         run: .\gradlew.bat --no-daemon --stacktrace clean build -x integrationTest
 
