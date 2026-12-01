@@ -14,8 +14,8 @@
 #
 # ARTEFACTS
 #   dist/mcxz.jar       universal cross-platform JAR: bundles JavaFX runtimes for
-#                       Windows (win), Linux (x64 & ARM64), and macOS (Intel &
-#                       Apple Silicon). Run anywhere with JDK 21: `java -jar mcxz.jar`.
+#                       Windows (win), Linux (x64), and macOS (Intel & Apple
+#                       Silicon). Run anywhere with JDK 21: `java -jar mcxz.jar`.
 #   dist/MCXZ.exe       native Windows launcher (embeds lean Windows-only jar, no JRE)
 #   dist/SHA256SUMS.txt checksums of both, `<hash>  <file>` (sha256sum format)
 

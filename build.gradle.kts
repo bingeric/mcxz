@@ -138,7 +138,7 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
 // easy to hand to someone: copy dist/ anywhere and it keeps working.
 val distDir = layout.projectDirectory.dir("dist")
 
-val javafxPlatforms = listOf("win", "linux", "linux-aarch64", "mac", "mac-aarch64")
+val javafxPlatforms = listOf("win", "linux", "mac", "mac-aarch64")
 val universalJavafxConfigs = javafxPlatforms.associateWith { platform ->
     configurations.create("universalJavafx_${platform.replace('-', '_')}") {
         isCanBeConsumed = false
@@ -224,7 +224,7 @@ val coreJar = tasks.register<Jar>("coreJar") {
 }
 
 val universalJar = tasks.register<Jar>("universalJar") {
-    description = "Builds a single cross-platform dist/mcxz.jar that runs on Windows, Linux (x64/ARM64), and macOS (Intel/Apple Silicon)."
+    description = "Builds a single cross-platform dist/mcxz.jar that runs on Windows, Linux (x64), and macOS (Intel/Apple Silicon)."
     group = "distribution"
     archiveFileName.set("mcxz.jar")
     destinationDirectory.set(distDir)

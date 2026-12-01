@@ -30,7 +30,7 @@
 - **浅色 / 深色主题与设置持久化**
   - 顶栏新增一键主题切换按钮（浅色 / 深色，主窗口、日志窗口与全部弹窗实时同步切换），修复此前部分偏好修改未及时落盘的问题。
 - **单文件跨平台通用 `mcxz.jar` 与自动化发版流水线（[#universal](src/main/java/io/github/mcxz/app/ui/McxzLauncher.java)）**
-  - 新增 `gradlew universalJar` 任务：将零 JavaFX 依赖的引导类 `McxzLauncher`、核心包 `mcxz-core.jar` 与五大平台 JavaFX 运行库（`win` / `linux` / `linux-aarch64` / `mac` / `mac-aarch64`）分目录内嵌于**单个 `mcxz.jar`**，彻底规避不同架构同名原生库互相覆盖；启动时自动识别 OS/CPU 解包至可写缓存目录（支持多级回退与 `--verify-runtime` 校验）。
+  - 新增 `gradlew universalJar` 任务：将零 JavaFX 依赖的引导类 `McxzLauncher`、核心包 `mcxz-core.jar` 与四大平台 JavaFX 运行库（`win` / `linux` / `mac` / `mac-aarch64`）分目录内嵌于**单个 `mcxz.jar`**，彻底规避不同架构同名原生库互相覆盖；启动时自动识别 OS/CPU 解包至可写缓存目录（支持多级回退与 `--verify-runtime` 校验）。
   - `MCXZ.exe` 保持嵌入精简 Windows 包（~11.4 MB）不膨胀；`.github/workflows/release.yml` 升级为自动在 Windows / Ubuntu / macOS 实机验证通用 `mcxz.jar`，并自动从 `CHANGELOG.md` 提取对应版本更新日志发布 Release。
 - **会话级元数据缓存**
   - `MetadataFetcher.Caching` 缓存大体积 Maven 索引，减少切换版本时的重复网络请求；点击“刷新”或切换下载源时自动清理缓存。

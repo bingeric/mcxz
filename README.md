@@ -34,9 +34,9 @@
 | 产物 | 体积 | 平台 | 运行方式 |
 |---|---|---|---|
 | `MCXZ.exe` | ~11.4 MB | **Windows** | 内嵌精简 Windows 运行包的单文件原生启动器，双击即用（需本机或同级 `runtime\` 目录有 Java 21） |
-| `mcxz.jar` | 通用单文件 JAR | **Windows / Linux / macOS**（x64 & ARM64） | 发布页通用 JAR 内嵌五大平台 JavaFX 运行库，启动时按本机 OS/CPU 自动解包加载，需 JDK 21：`java -jar mcxz.jar` |
+| `mcxz.jar` | ~31.4 MB | **Windows / Linux (x64) / macOS**（Intel & Apple Silicon） | 发布页通用 JAR 内嵌四大平台 JavaFX 运行库，启动时按本机 OS/CPU 自动解包加载，需 JDK 21：`java -jar mcxz.jar` |
 
-> **跨平台单文件 `mcxz.jar` 说明**：GitHub Releases 由 `gradlew universalJar` 生成单个跨平台通用 `mcxz.jar`（同时内置 `win`、`linux`、`linux-aarch64`、`mac`、`mac-aarch64` 运行库，并在发布流水线中经过 Windows / Ubuntu / macOS 实机 `--verify-runtime` 冒烟验证）。在任意已安装 **JDK 21** 的系统上直接运行 `java -jar mcxz.jar` 即可；如需仅面向本机平台的精简 JAR，也可从源码执行 `./gradlew dist`。
+> **跨平台单文件 `mcxz.jar` 说明**：GitHub Releases 由 `gradlew universalJar` 生成单个跨平台通用 `mcxz.jar`（内置 `win`、`linux`、`mac`、`mac-aarch64` 运行库，并在发布流水线中经过 Windows / Ubuntu / macOS 实机 `--verify-runtime` 冒烟验证）。在任意已安装 **JDK 21** 的系统上直接运行 `java -jar mcxz.jar` 即可；如需仅面向本机平台的精简 JAR，也可从源码执行 `./gradlew dist`。
 
 #### `MCXZ.exe` 运行机制
 - **Java 查找顺序**：`<exe 目录>\runtime\bin` → `%JAVA_HOME%\bin` → `PATH`。在 exe 同目录放入精简 JRE 到 `runtime\` 即可免安装使用。
