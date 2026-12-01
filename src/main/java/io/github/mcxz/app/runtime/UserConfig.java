@@ -63,6 +63,12 @@ public final class UserConfig {
     /** Whether each installed version isolates its mods/saves/configs under {@code versions/<id>/}. */
     public static final String KEY_VERSION_ISOLATION = "versionIsolation";
 
+    /** Key holding the download concurrency level: e.g. {@code 8}, {@code 16}, {@code 32}, {@code 64}. */
+    public static final String KEY_CONCURRENCY = "downloadConcurrency";
+
+    /** Key holding the UI theme: {@code light} or {@code dark}. */
+    public static final String KEY_THEME = "theme";
+
     private final Path directory;
     private final Path file;
     private final Properties values = new Properties();
@@ -197,6 +203,19 @@ public final class UserConfig {
             return false;
         }
         return fallback;
+    }
+
+    /** Reads an integer setting, returning {@code fallback} when absent or unparsable. */
+    public int getInt(String key, int fallback) {
+        String raw = get(key, null);
+        if (raw == null) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     /** Stores a setting. Passing {@code null} removes it. */

@@ -160,9 +160,12 @@ public final class Installer {
             sink.accept(new InstallProgress(InstallProgress.Phase.DOWNLOADING, 0,
                     plan.totalDownloadBytes(), 0, tasks.size(), "", "", null));
 
+            long startNanos = System.nanoTime();
             var lastProgressEmit = new java.util.concurrent.atomic.AtomicLong(
-                    System.nanoTime() - 100_000_000L);
+                    startNanos - 100_000_000L);
             var activeFile = new java.util.concurrent.atomic.AtomicReference<>("");
+            Object speedLock = new Object();
+            long[] speedSample = new long[] {startNanos, 0L, 0L}; // [lastSampleNanos, lastNetBytes, smoothedBps]
             DownloadEngine.BatchResult batch = engine.downloadAll(
                     downloadable, gameDirectory, staging, tasks, cancelled, fileName -> {
                         if (fileName != null && !fileName.isBlank()) {
@@ -171,10 +174,27 @@ public final class Installer {
                         long now = System.nanoTime();
                         long prev = lastProgressEmit.get();
                         if (now - prev >= 100_000_000L && lastProgressEmit.compareAndSet(prev, now)) {
+                            long bps;
+                            synchronized (speedLock) {
+                                long netBytes = engine.activeTransferredBytes();
+                                long elapsedNanos = now - speedSample[0];
+                                if (elapsedNanos >= 250_000_000L) {
+                                    long delta = Math.max(0L, netBytes - speedSample[1]);
+                                    long instant = (long) (delta * 1_000_000_000.0 / elapsedNanos);
+                                    long prevBps = speedSample[2];
+                                    speedSample[2] = prevBps <= 0L
+                                            ? instant
+                                            : Math.round(prevBps * 0.65 + instant * 0.35);
+                                    speedSample[0] = now;
+                                    speedSample[1] = netBytes;
+                                }
+                                bps = speedSample[2];
+                            }
                             sink.accept(InstallProgress.idle()
                                     .withPhase(InstallProgress.Phase.DOWNLOADING)
                                     .withTasks(tasks.values())
-                                    .withCurrentFile(activeFile.get()));
+                                    .withCurrentFile(activeFile.get())
+                                    .withBytesPerSecond(bps));
                         }
                     });
 

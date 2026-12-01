@@ -194,9 +194,18 @@ public final class AppService {
                 loaderVersion = chosen;
             }
 
+            String customId = effective.customVersionId();
+            if (!customId.isEmpty() && !io.github.mcxz.app.filesystem.GameDirectory.isValidVersionId(customId)) {
+                throw new AppServiceException(new AppError(
+                        ErrorType.INVALID_TARGET_DIRECTORY,
+                        "err.install.invalidVersionName",
+                        List.of(customId),
+                        "invalid custom version id: " + customId));
+            }
+
             return planner.plan(gameDirectory, minecraftVersion, versionJson,
                     rawJsonOf(versionJson), assetIndex, loader, provider, loaderVersion,
-                    addition, effective.versionIsolation());
+                    addition, effective.versionIsolation(), customId);
         } catch (MetadataService.MetadataFetchException e) {
             throw new AppServiceException(e.error());
         } catch (UnsupportedVersionException e) {
@@ -304,6 +313,47 @@ public final class AppService {
     public void resetMetadataCache() {
         metadata.invalidate();
         extraCacheInvalidator.run();
+    }
+
+    /**
+     * Returns the standard version ID that will be generated when the user leaves
+     * the custom version name blank.
+     */
+    public String defaultVersionId(String minecraftVersion, LoaderId loader, String loaderVersion) {
+        if (minecraftVersion == null || minecraftVersion.isBlank()) {
+            return "";
+        }
+        if (loader == null || !loader.isModLoader()) {
+            return minecraftVersion;
+        }
+        if (loaderVersion == null || loaderVersion.isBlank()) {
+            return "";
+        }
+        return loaders.find(loader)
+                .map(provider -> provider.resultingVersionId(minecraftVersion, loaderVersion))
+                .orElse(minecraftVersion);
+    }
+
+    /** Lists installed versions under {@code gameDirectory/versions/} with parsed metadata. */
+    public List<io.github.mcxz.app.filesystem.InstalledVersion> listInstalledVersions(Path gameDirectory) {
+        return io.github.mcxz.app.filesystem.MinecraftLayout.listInstalledVersionDetails(gameDirectory);
+    }
+
+    /** Deletes one installed version directory and removes its launcher profile entry. */
+    public void deleteInstalledVersion(Path gameDirectory, String versionId) throws AppServiceException {
+        try {
+            io.github.mcxz.app.filesystem.MinecraftLayout.deleteInstalledVersion(gameDirectory, versionId);
+            logger.info("Deleted installed version: " + versionId + " from " + gameDirectory);
+        } catch (IllegalArgumentException e) {
+            throw new AppServiceException(new AppError(
+                    ErrorType.INVALID_TARGET_DIRECTORY,
+                    "err.install.invalidVersionName",
+                    List.of(versionId == null ? "" : versionId),
+                    e.getMessage(), e));
+        } catch (IOException e) {
+            throw new AppServiceException(
+                    io.github.mcxz.app.filesystem.StagingArea.ioError("err.io.deleteVersion", versionId, e));
+        }
     }
 
     /** Which loaders this build can offer. */

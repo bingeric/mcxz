@@ -74,6 +74,7 @@ final class LogWindow {
     /** Everything ever appended, bounded by {@link #MAX_CHARS}. Source of truth. */
     private final StringBuilder mirror = new StringBuilder();
 
+    private BorderPane rootPane;
     private TextArea area;
     private Stage stage;
     private Button copyButton;
@@ -82,6 +83,7 @@ final class LogWindow {
     private CheckBox autoScrollBox;
     private Label statusLabel;
     private boolean autoScroll = true;
+    private boolean darkTheme;
     private Runnable onVisibilityChanged;
 
     /** Appends one already-formatted, already-redacted log line. */
@@ -132,6 +134,11 @@ final class LogWindow {
 
     void setOnVisibilityChanged(Runnable listener) {
         this.onVisibilityChanged = listener;
+    }
+
+    void setDarkTheme(boolean dark) {
+        this.darkTheme = dark;
+        UiDialogs.applyThemeClass(rootPane, dark);
     }
 
     /** Clears the in-window buffer without touching the on-disk log file. */
@@ -216,6 +223,8 @@ final class LogWindow {
         root.setTop(toolbar);
         root.getStyleClass().add("log-root");
         root.setPadding(new Insets(10));
+        this.rootPane = root;
+        UiDialogs.applyThemeClass(rootPane, darkTheme);
 
         stage = new Stage();
         if (owner != null) {

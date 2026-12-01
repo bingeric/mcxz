@@ -27,6 +27,22 @@ final class VersionJsonMerger {
     private VersionJsonMerger() {
     }
 
+    /**
+     * Produces a vanilla version JSON renamed to a custom {@code versionId}
+     * while preserving {@code clientVersion} so launchers recognize the base MC version.
+     */
+    static String renameVanilla(String vanillaRawJson, String versionId, String vanillaVersion) {
+        ObjectMapper mapper = MetadataMapper.mapper();
+        ObjectNode renamed = readObject(mapper, vanillaRawJson);
+        renamed.put("id", versionId);
+        renamed.put("clientVersion", vanillaVersion);
+        try {
+            return mapper.writeValueAsString(renamed);
+        } catch (IOException e) {
+            throw new IllegalStateException("failed to serialize renamed vanilla version json", e);
+        }
+    }
+
     static String merge(
             String vanillaRawJson,
             String loaderRawJson,

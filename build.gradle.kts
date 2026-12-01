@@ -138,11 +138,24 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
 // easy to hand to someone: copy dist/ anywhere and it keeps working.
 val distDir = layout.projectDirectory.dir("dist")
 
-val fatJar = tasks.register<Jar>("fatJar") {
-    description = "Builds a single self-contained jar with all runtime dependencies."
-    group = "distribution"
-    archiveFileName.set("mcxz.jar")
-    destinationDirectory.set(distDir)
+val javafxPlatforms = listOf("win", "linux", "linux-aarch64", "mac", "mac-aarch64")
+val universalJavafxConfigs = javafxPlatforms.associateWith { platform ->
+    configurations.create("universalJavafx_${platform.replace('-', '_')}") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+    }
+}
+
+universalJavafxConfigs.forEach { (platform, cfg) ->
+    dependencies {
+        cfg("org.openjfx:javafx-base:$javafxVersion:$platform")
+        cfg("org.openjfx:javafx-graphics:$javafxVersion:$platform")
+        cfg("org.openjfx:javafx-controls:$javafxVersion:$platform")
+    }
+}
+
+fun Jar.configureFatJarContents() {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
     manifest {
@@ -164,6 +177,79 @@ val fatJar = tasks.register<Jar>("fatJar") {
         exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/MANIFEST.MF")
         exclude("module-info.class")
         exclude("META-INF/versions/*/module-info.class")
+    }
+}
+
+val fatJar = tasks.register<Jar>("fatJar") {
+    description = "Builds a single self-contained jar for the current OS with all runtime dependencies."
+    group = "distribution"
+    archiveFileName.set("mcxz.jar")
+    destinationDirectory.set(distDir)
+    configureFatJarContents()
+}
+
+val windowsEmbeddedJar = tasks.register<Jar>("windowsEmbeddedJar") {
+    description = "Builds the lean Windows-only jar embedded inside MCXZ.exe."
+    group = "distribution"
+    archiveFileName.set("mcxz-win.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("dist-win"))
+    configureFatJarContents()
+}
+
+val coreJar = tasks.register<Jar>("coreJar") {
+    description = "Builds the platform-independent MCXZ core jar (without JavaFX) for universal packaging."
+    group = "distribution"
+    archiveFileName.set("mcxz-core.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("dist-universal"))
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    manifest {
+        attributes(
+            "Implementation-Title" to "MCXZ",
+            "Implementation-Version" to project.version.toString(),
+        )
+    }
+
+    from(sourceSets.main.get().output)
+    dependsOn(configurations.runtimeClasspath)
+    from({
+        configurations.runtimeClasspath.get()
+            .filter { !it.name.startsWith("javafx-") }
+            .map { if (it.isDirectory) it else zipTree(it) }
+    }) {
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/MANIFEST.MF")
+        exclude("module-info.class")
+        exclude("META-INF/versions/*/module-info.class")
+    }
+}
+
+val universalJar = tasks.register<Jar>("universalJar") {
+    description = "Builds a single cross-platform dist/mcxz.jar that runs on Windows, Linux (x64/ARM64), and macOS (Intel/Apple Silicon)."
+    group = "distribution"
+    archiveFileName.set("mcxz.jar")
+    destinationDirectory.set(distDir)
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    manifest {
+        attributes(
+            "Main-Class" to "io.github.mcxz.app.ui.McxzLauncher",
+            "Implementation-Title" to "MCXZ",
+            "Implementation-Version" to project.version.toString(),
+        )
+    }
+
+    dependsOn(tasks.named("compileJava"), coreJar)
+    from(sourceSets.main.get().output.classesDirs) {
+        include("io/github/mcxz/app/ui/McxzLauncher*.class")
+    }
+    from(coreJar.map { it.archiveFile }) {
+        into("META-INF/app")
+    }
+    universalJavafxConfigs.forEach { (platform, cfg) ->
+        dependsOn(cfg)
+        from(cfg) {
+            into("META-INF/javafx/$platform")
+        }
     }
 }
 
@@ -228,11 +314,11 @@ abstract class CompileWindowsLauncher : DefaultTask() {
 }
 
 val windowsLauncher = tasks.register<CompileWindowsLauncher>("windowsLauncher") {
-    description = "Compiles MCXZ.exe, the native Windows launcher, with the application jar embedded."
+    description = "Compiles MCXZ.exe, the native Windows launcher, with the lean Windows jar embedded."
     group = "distribution"
-    dependsOn(fatJar)
+    dependsOn(windowsEmbeddedJar)
     source.set(layout.projectDirectory.file("packaging/windows/McxzLauncher.cs"))
-    jar.set(layout.projectDirectory.file("dist/mcxz.jar"))
+    jar.set(windowsEmbeddedJar.flatMap { it.archiveFile })
     output.set(layout.projectDirectory.file("dist/MCXZ.exe"))
 }
 

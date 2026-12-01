@@ -502,6 +502,57 @@ class DownloadEngineTest {
         assertEquals(TaskState.SUCCEEDED, tasks.get(f.deduplicationKey()).state());
     }
 
+    @Test
+    @DisplayName("setConcurrency clamps bounds and activeTransferredBytes excludes skipped files")
+    void concurrencyClampAndNetworkBytesTracking() {
+        DownloadEngine.HttpClientFacade reportingFacade = new DownloadEngine.HttpClientFacade() {
+            @Override
+            public FileDownloader.Outcome fetch(
+                    URI url,
+                    FileIntegrity integrity,
+                    Path tempFile,
+                    FileDownloader.ProgressListener progress,
+                    AtomicBoolean cancelled) {
+                if (progress != null) {
+                    progress.onBytes(ABC.length());
+                }
+                writeFile(tempFile, ABC);
+                return FileDownloader.Outcome.success(tempFile, ABC.length(), true);
+            }
+
+            @Override
+            public int statusOf(URI url) {
+                return -1;
+            }
+        };
+
+        DownloadEngine eng = engine(reportingFacade);
+        eng.setConcurrency(32);
+        assertEquals(32, eng.concurrency());
+        eng.setConcurrency(999);
+        assertEquals(64, eng.concurrency());
+        eng.setConcurrency(0);
+        assertEquals(1, eng.concurrency());
+
+        ManagedFile skippedFile = sha1File("libraries/com/example/already.jar");
+        ManagedFile freshFile = sha1File("libraries/com/example/fresh.jar");
+        Path skippedTarget = game.resolve(skippedFile.relativePath());
+        try {
+            Files.createDirectories(skippedTarget.getParent());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        writeFile(skippedTarget, ABC);
+
+        DownloadEngine.BatchResult result = eng.downloadAll(
+                List.of(skippedFile, freshFile), game, staging, null, new AtomicBoolean());
+
+        assertTrue(result.ok());
+        assertEquals(1, result.skipped().size());
+        assertEquals(1, result.completed().size());
+        assertEquals(ABC.length(), eng.activeTransferredBytes());
+    }
+
     // ------------------------------------------------------------------
     // Test doubles.
     // ------------------------------------------------------------------

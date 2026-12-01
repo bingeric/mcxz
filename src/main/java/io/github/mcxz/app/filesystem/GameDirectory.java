@@ -70,11 +70,51 @@ public final class GameDirectory {
         return resolved;
     }
 
+    private static final int MAX_VERSION_ID_LENGTH = 128;
+    private static final java.util.Set<String> WINDOWS_RESERVED_NAMES = java.util.Set.of(
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9");
+
+    /**
+     * Checks whether {@code versionId} is safe to use as a directory name under
+     * {@code versions/} across Windows, macOS, and Linux.
+     */
+    public static boolean isValidVersionId(String versionId) {
+        if (versionId == null) {
+            return false;
+        }
+        String trimmed = versionId.trim();
+        if (trimmed.isEmpty() || trimmed.length() > MAX_VERSION_ID_LENGTH) {
+            return false;
+        }
+        if (".".equals(trimmed) || "..".equals(trimmed) || trimmed.contains("..")) {
+            return false;
+        }
+        if (trimmed.endsWith(".") || !trimmed.equals(versionId)) {
+            // Trailing dots are silently stripped by Windows, and leading/trailing spaces
+            // cause subtle path mismatches with launchers.
+            return false;
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            char ch = trimmed.charAt(i);
+            if (ch < 0x20 || ch == '<' || ch == '>' || ch == ':' || ch == '"'
+                    || ch == '/' || ch == '\\' || ch == '|' || ch == '?' || ch == '*') {
+                return false;
+            }
+        }
+        String base = trimmed;
+        int dot = base.indexOf('.');
+        if (dot >= 0) {
+            base = base.substring(0, dot);
+        }
+        return !WINDOWS_RESERVED_NAMES.contains(base.toUpperCase(java.util.Locale.ROOT));
+    }
+
     /** Convenience for a single-segment name such as a version id. */
     public Path versionDirectory(String versionId) {
         Objects.requireNonNull(versionId, "versionId");
-        if (versionId.contains("/") || versionId.contains("\\")
-                || versionId.contains("..") || versionId.isBlank()) {
+        if (!isValidVersionId(versionId)) {
             throw new IllegalArgumentException("invalid version id: " + versionId);
         }
         return resolve("versions/" + versionId);

@@ -115,4 +115,92 @@ class MinecraftLayoutTest {
         assertTrue(MinecraftLayout.hasExistingVersion(root, "1.20.1"));
         assertFalse(MinecraftLayout.hasExistingVersion(root, "incomplete"));
     }
+
+    @Test
+    @DisplayName("isValidVersionId accepts safe names (including Unicode) and rejects traversal or reserved names")
+    void validatesCustomVersionNames() {
+        assertTrue(GameDirectory.isValidVersionId("1.21.4"));
+        assertTrue(GameDirectory.isValidVersionId("1.21.4-fabric-0.16.10"));
+        assertTrue(GameDirectory.isValidVersionId("1.21.4-\u751f\u7535"));
+        assertFalse(GameDirectory.isValidVersionId(""));
+        assertFalse(GameDirectory.isValidVersionId("   "));
+        assertFalse(GameDirectory.isValidVersionId(".."));
+        assertFalse(GameDirectory.isValidVersionId("a/b"));
+        assertFalse(GameDirectory.isValidVersionId("a\\b"));
+        assertFalse(GameDirectory.isValidVersionId("bad:name"));
+        assertFalse(GameDirectory.isValidVersionId("trailing."));
+        assertFalse(GameDirectory.isValidVersionId(" leading"));
+        assertFalse(GameDirectory.isValidVersionId("CON"));
+        assertFalse(GameDirectory.isValidVersionId("nul.json"));
+    }
+
+    @Test
+    @DisplayName("listInstalledVersionDetails parses clientVersion, loader type, mods count, and saves")
+    void inspectsInstalledVersionDetails() throws IOException {
+        Path root = tempDir.resolve(".minecraft");
+        Path fabricDir = root.resolve("versions/my-fabric");
+        Files.createDirectories(fabricDir.resolve("mods"));
+        Files.createDirectories(fabricDir.resolve("saves/MyWorld"));
+        Files.writeString(fabricDir.resolve("mods/fabric-api.jar"), "jar");
+        Files.writeString(fabricDir.resolve("my-fabric.json"), """
+                {
+                  "id": "my-fabric",
+                  "clientVersion": "1.21.4",
+                  "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                  "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.10"}]
+                }
+                """, StandardCharsets.UTF_8);
+
+        Path vanillaDir = root.resolve("versions/1.21.4");
+        Files.createDirectories(vanillaDir);
+        Files.writeString(vanillaDir.resolve("1.21.4.json"), "{\"id\":\"1.21.4\"}");
+
+        List<InstalledVersion> details = MinecraftLayout.listInstalledVersionDetails(root);
+        assertEquals(2, details.size());
+
+        InstalledVersion vanilla = details.get(0);
+        assertEquals("1.21.4", vanilla.id());
+        assertEquals("1.21.4", vanilla.minecraftVersion());
+        assertEquals("", vanilla.loaderSummary());
+        assertFalse(vanilla.isolated());
+        assertFalse(vanilla.hasSaves());
+
+        InstalledVersion fabric = details.get(1);
+        assertEquals("my-fabric", fabric.id());
+        assertEquals("1.21.4", fabric.minecraftVersion());
+        assertEquals("Fabric", fabric.loaderSummary());
+        assertTrue(fabric.isolated());
+        assertTrue(fabric.hasSaves());
+        assertEquals(1, fabric.modCount());
+        assertEquals(fabricDir.resolve("mods").toAbsolutePath().normalize(), fabric.modsDirectory());
+    }
+
+    @Test
+    @DisplayName("deleteInstalledVersion removes version folder and matching launcher profile without touching others")
+    void deletesInstalledVersionAndUpdatesProfiles() throws IOException {
+        Path root = tempDir.resolve(".minecraft");
+        MinecraftLayout.ensureBaseStructure(root, "1.21.4", true);
+        MinecraftLayout.ensureBaseStructure(root, "my-fabric", true);
+        Files.writeString(root.resolve("versions/1.21.4/1.21.4.json"), "{\"id\":\"1.21.4\"}");
+        Files.writeString(root.resolve("versions/my-fabric/my-fabric.json"), "{\"id\":\"my-fabric\"}");
+        Files.writeString(root.resolve("libraries/shared.jar"), "keep");
+
+        StagingArea staging = StagingArea.create(root);
+        try {
+            MinecraftLayout.ensureLauncherProfiles(root, "1.21.4", true, staging);
+            MinecraftLayout.ensureLauncherProfiles(root, "my-fabric", true, staging);
+        } finally {
+            staging.cleanup();
+        }
+
+        MinecraftLayout.deleteInstalledVersion(root, "my-fabric");
+
+        assertFalse(Files.exists(root.resolve("versions/my-fabric")));
+        assertTrue(Files.isRegularFile(root.resolve("versions/1.21.4/1.21.4.json")));
+        assertTrue(Files.isRegularFile(root.resolve("libraries/shared.jar")));
+
+        JsonNode json = MAPPER.readTree(Files.readString(root.resolve("launcher_profiles.json")));
+        assertFalse(json.path("profiles").has("mcxz-my-fabric"));
+        assertTrue(json.path("profiles").has("mcxz-1.21.4"));
+    }
 }

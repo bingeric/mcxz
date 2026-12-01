@@ -243,6 +243,51 @@ class InstallPlannerTest {
     }
 
     @Test
+    @DisplayName("custom version name retargets vanilla json/jar and isolated loader mods")
+    void customVersionNameRetargetsPlanOutputs() throws Exception {
+        InstallPlanner planner =
+                new InstallPlanner(new Rule.Platform("windows", "x86_64", "10"), Rule.FeatureSet.none());
+
+        // Vanilla with custom name
+        var vanillaCustom = planner.plan(GAME_DIR, "1.20.1", parseVanilla(), VANILLA_JSON, null,
+                LoaderId.VANILLA, null, "", null, true, "my-vanilla-1.20.1");
+        assertEquals("my-vanilla-1.20.1", vanillaCustom.plan().versionId());
+        assertTrue(vanillaCustom.plan().files().stream()
+                .anyMatch(f -> f.relativePath().equals("versions/my-vanilla-1.20.1/my-vanilla-1.20.1.jar")));
+        InstallPlan.WriteTextStep vanillaWrite = (InstallPlan.WriteTextStep) vanillaCustom.plan().steps().get(0);
+        assertEquals("versions/my-vanilla-1.20.1/my-vanilla-1.20.1.json", vanillaWrite.relativePath());
+        var vanillaNode = io.github.mcxz.app.metadata.MetadataMapper.mapper().readTree(vanillaWrite.content());
+        assertEquals("my-vanilla-1.20.1", vanillaNode.get("id").asText());
+        assertEquals("1.20.1", vanillaNode.get("clientVersion").asText());
+
+        // Fabric with custom name and isolated companion API mod
+        String defaultId = "fabric-loader-0.16.10-1.20.1";
+        ManagedFile apiMod = file("versions/" + defaultId + "/mods/fabric-api.jar",
+                FileIntegrity.ofSha1(10, "a".repeat(40)), "https://example.invalid/fabric-api.jar");
+        InstallPlan.WriteTextStep fabricWrite = new InstallPlan.WriteTextStep(
+                "versions/" + defaultId + "/" + defaultId + ".json",
+                "{\"id\":\"" + defaultId + "\",\"inheritsFrom\":\"1.20.1\",\"mainClass\":\"net.fabricmc.loader.impl.launch.knot.KnotClient\",\"libraries\":[]}",
+                io.github.mcxz.app.domain.Note.of("step.writeLoaderJson", "Fabric"));
+        var fabricCustom = planner.plan(GAME_DIR, "1.20.1", parseVanilla(), VANILLA_JSON, null,
+                LoaderId.FABRIC, stubProvider(defaultId), "0.16.10",
+                new LoaderProvider.LoaderAddition(
+                        List.of(ManagedFile.produced("versions/" + defaultId + "/" + defaultId + ".json"), apiMod),
+                        List.of(fabricWrite), 17),
+                true, "1.20.1-custom-pack");
+
+        assertEquals("1.20.1-custom-pack", fabricCustom.plan().versionId());
+        assertTrue(fabricCustom.plan().files().stream()
+                .anyMatch(f -> f.relativePath().equals("versions/1.20.1-custom-pack/1.20.1-custom-pack.jar")));
+        assertTrue(fabricCustom.plan().files().stream()
+                .anyMatch(f -> f.relativePath().equals("versions/1.20.1-custom-pack/mods/fabric-api.jar")));
+        InstallPlan.WriteTextStep mergedWrite = (InstallPlan.WriteTextStep) fabricCustom.plan().steps().get(0);
+        assertEquals("versions/1.20.1-custom-pack/1.20.1-custom-pack.json", mergedWrite.relativePath());
+        var mergedNode = io.github.mcxz.app.metadata.MetadataMapper.mapper().readTree(mergedWrite.content());
+        assertEquals("1.20.1-custom-pack", mergedNode.get("id").asText());
+        assertEquals("1.20.1", mergedNode.get("clientVersion").asText());
+    }
+
+    @Test
     @DisplayName("a loader plan without provider additions is rejected rather than half-planned")
     void loaderPlanRequiresAddition() throws Exception {
         InstallPlanner planner =

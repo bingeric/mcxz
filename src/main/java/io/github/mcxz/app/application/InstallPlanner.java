@@ -108,6 +108,25 @@ public final class InstallPlanner {
             String loaderVersion,
             LoaderProvider.LoaderAddition loaderAddition,
             boolean isolated) {
+        return plan(gameDirectory, vanillaVersion, vanillaJson, vanillaRawJson, assetIndex,
+                loader, loaderProvider, loaderVersion, loaderAddition, isolated, "");
+    }
+
+    /**
+     * Builds a plan with explicit version-isolation preference and optional custom version ID.
+     */
+    public Planned plan(
+            Path gameDirectory,
+            String vanillaVersion,
+            VersionJson vanillaJson,
+            String vanillaRawJson,
+            AssetIndexFile assetIndex,
+            LoaderId loader,
+            LoaderProvider loaderProvider,
+            String loaderVersion,
+            LoaderProvider.LoaderAddition loaderAddition,
+            boolean isolated,
+            String customVersionId) {
 
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(vanillaVersion, "vanillaVersion");
@@ -125,46 +144,65 @@ public final class InstallPlanner {
                 .collect(vanillaJson, assetIndex, vanillaRawJson);
         warnings.addAll(vanilla.warnings());
 
-        String versionId = loader.isModLoader()
+        String defaultVersionId = loader.isModLoader()
                 ? Objects.requireNonNull(loaderProvider, "loaderProvider")
                         .resultingVersionId(vanillaVersion, loaderVersion)
                 : vanillaVersion;
+
+        String requestedCustom = customVersionId == null ? "" : customVersionId.trim();
+        String versionId;
+        if (!requestedCustom.isEmpty()) {
+            if (!io.github.mcxz.app.filesystem.GameDirectory.isValidVersionId(requestedCustom)) {
+                throw new IllegalArgumentException("invalid custom version id: " + requestedCustom);
+            }
+            versionId = requestedCustom;
+        } else {
+            versionId = defaultVersionId;
+        }
 
         List<ManagedFile> files = new ArrayList<>();
         List<InstallPlan.InstallStep> steps = new ArrayList<>();
 
         String vanillaJarPath = VanillaFileCollector.versionJarPath(vanillaJson.id());
         String vanillaJsonPath = VanillaFileCollector.versionJsonPath(vanillaJson.id());
+        String defaultJsonPath = VanillaFileCollector.versionJsonPath(defaultVersionId);
         String targetJarPath = VanillaFileCollector.versionJarPath(versionId);
         String targetJsonPath = VanillaFileCollector.versionJsonPath(versionId);
 
         for (ManagedFile vanillaFile : vanilla.files()) {
-            if (loader.isModLoader()) {
-                if (vanillaFile.relativePath().equals(vanillaJsonPath)) {
+            if (vanillaFile.relativePath().equals(vanillaJsonPath)) {
+                if (loader.isModLoader()) {
                     // Self-contained mod-loader versions write only versions/<id>/<id>.json,
                     // never a separate standalone vanilla entry under versions/<mc>/.
                     continue;
                 }
-                if (vanillaFile.relativePath().equals(vanillaJarPath)
-                        && !vanillaJarPath.equals(targetJarPath)) {
-                    files.add(new ManagedFile(
-                            targetJarPath,
-                            vanillaFile.integrity(),
-                            vanillaFile.urlToDownload(),
-                            vanillaFile.executable()));
+                if (!vanillaJsonPath.equals(targetJsonPath)) {
+                    files.add(ManagedFile.produced(targetJsonPath));
                     continue;
                 }
+            }
+            if (vanillaFile.relativePath().equals(vanillaJarPath)
+                    && !vanillaJarPath.equals(targetJarPath)) {
+                files.add(new ManagedFile(
+                        targetJarPath,
+                        vanillaFile.integrity(),
+                        vanillaFile.urlToDownload(),
+                        vanillaFile.executable()));
+                continue;
             }
             files.add(vanillaFile);
         }
 
         if (!loader.isModLoader()) {
+            String vanillaJsonContent = versionId.equals(vanillaVersion)
+                    ? vanillaRawJson
+                    : VersionJsonMerger.renameVanilla(vanillaRawJson, versionId, vanillaVersion);
             // The vanilla version JSON is written by a step so the plan carries the
             // exact bytes.
             steps.add(new InstallPlan.WriteTextStep(
-                    vanillaJsonPath,
-                    vanillaRawJson,
-                    Note.of("step.writeVanillaJson", vanillaJson.id())));
+                    targetJsonPath,
+                    vanillaJsonContent,
+                    Note.of("step.writeVanillaJson", versionId)));
         }
 
         // Pre-1.7 versions read assets from a flat directory instead of the
@@ -181,13 +219,32 @@ public final class InstallPlanner {
                 throw new IllegalArgumentException(
                         "a loader install needs the provider's additions; got null for " + loader);
             }
-            files.addAll(loaderAddition.files());
+            String defaultModsPrefix = "versions/" + defaultVersionId + "/mods/";
+            String targetModsPrefix = "versions/" + versionId + "/mods/";
+            for (ManagedFile additionFile : loaderAddition.files()) {
+                if (additionFile.relativePath().equals(defaultJsonPath)
+                        && !defaultJsonPath.equals(targetJsonPath)) {
+                    files.add(ManagedFile.produced(targetJsonPath));
+                } else if (!defaultModsPrefix.equals(targetModsPrefix)
+                        && additionFile.relativePath().startsWith(defaultModsPrefix)) {
+                    String remapped = targetModsPrefix
+                            + additionFile.relativePath().substring(defaultModsPrefix.length());
+                    files.add(new ManagedFile(
+                            remapped,
+                            additionFile.integrity(),
+                            additionFile.urlToDownload(),
+                            additionFile.executable()));
+                } else {
+                    files.add(additionFile);
+                }
+            }
             if (files.stream().noneMatch(f -> f.relativePath().equals(targetJsonPath))) {
                 files.add(ManagedFile.produced(targetJsonPath));
             }
             for (InstallPlan.InstallStep step : loaderAddition.steps()) {
                 if (step instanceof InstallPlan.WriteTextStep write
-                        && write.relativePath().equals(targetJsonPath)) {
+                        && (write.relativePath().equals(defaultJsonPath)
+                                || write.relativePath().equals(targetJsonPath))) {
                     String mergedJson = VersionJsonMerger.merge(
                             vanillaRawJson, write.content(), versionId, vanillaVersion);
                     steps.add(new InstallPlan.WriteTextStep(
@@ -202,7 +259,7 @@ public final class InstallPlanner {
             if (loaderAddition.requiredJavaMajor() > 0) {
                 requiredJava = Math.max(requiredJava, loaderAddition.requiredJavaMajor());
             }
-            if (versionId.equals(vanillaVersion)) {
+            if (versionId.equals(vanillaVersion) && requestedCustom.isEmpty()) {
                 // Two different things under one id would make the launcher pick
                 // one at random, and would let a loader install overwrite the
                 // vanilla install the user may still want.

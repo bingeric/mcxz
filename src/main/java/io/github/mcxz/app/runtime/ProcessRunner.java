@@ -8,7 +8,9 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -113,7 +115,7 @@ public final class ProcessRunner {
             return null;
         }
 
-        List<String> captured = new ArrayList<>();
+        Deque<String> captured = new ArrayDeque<>(MAX_CAPTURED_LINES);
         Thread reader = new Thread(() -> capture(process, captured, label), "mcxz-proc-" + label);
         reader.setDaemon(true);
         reader.start();
@@ -131,7 +133,7 @@ public final class ProcessRunner {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             process.destroyForcibly();
-            return new Result(-1, captured, false, true);
+            return new Result(-1, snapshot(captured), false, true);
         }
 
         int exit = timedOut ? -1 : process.exitValue();
@@ -142,18 +144,25 @@ public final class ProcessRunner {
         } else {
             logger.debug(label + " finished with exit code 0");
         }
-        return new Result(exit, captured, timedOut, false);
+        return new Result(exit, snapshot(captured), timedOut, false);
     }
 
-    private void capture(Process process, List<String> sink, String label) {
+    private static List<String> snapshot(Deque<String> sink) {
+        synchronized (sink) {
+            return List.copyOf(sink);
+        }
+    }
+
+    private void capture(Process process, Deque<String> sink, String label) {
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 synchronized (sink) {
-                    if (sink.size() < MAX_CAPTURED_LINES) {
-                        sink.add(line);
+                    if (sink.size() >= MAX_CAPTURED_LINES) {
+                        sink.pollFirst();
                     }
+                    sink.addLast(line);
                 }
                 // Processors are chatty; only the tail matters for diagnosis.
                 if (!line.isBlank()) {

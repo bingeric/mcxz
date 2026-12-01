@@ -16,11 +16,20 @@ package io.github.mcxz.app.loader;
  * @param includeApi whether the loader's companion API mod should be installed
  *     alongside the loader
  */
-public record LoaderOptions(boolean includeApi, boolean versionIsolation) {
+public record LoaderOptions(boolean includeApi, boolean versionIsolation, String customVersionId) {
+
+    public LoaderOptions {
+        customVersionId = customVersionId == null ? "" : customVersionId.trim();
+    }
 
     /** Backward-compatible constructor keeping non-isolated path placement. */
     public LoaderOptions(boolean includeApi) {
-        this(includeApi, false);
+        this(includeApi, false, "");
+    }
+
+    /** Backward-compatible constructor using the default generated version ID. */
+    public LoaderOptions(boolean includeApi, boolean versionIsolation) {
+        this(includeApi, versionIsolation, "");
     }
 
     /**
@@ -32,16 +41,16 @@ public record LoaderOptions(boolean includeApi, boolean versionIsolation) {
      * artifact act on this flag; for the others it is inert.
      */
     public static LoaderOptions defaults() {
-        return new LoaderOptions(true, false);
+        return new LoaderOptions(true, false, "");
     }
 
     /** Options for a version-isolated install where companion mods land under {@code versions/<id>/mods/}. */
     public static LoaderOptions isolated(boolean includeApi) {
-        return new LoaderOptions(includeApi, true);
+        return new LoaderOptions(includeApi, true, "");
     }
 
     /** Options for a plain loader install with no companion artifact. */
     public static LoaderOptions none() {
-        return new LoaderOptions(false, false);
+        return new LoaderOptions(false, false, "");
     }
 }

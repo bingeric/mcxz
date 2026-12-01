@@ -17,11 +17,11 @@
 |---|---|
 | **五端支持** | 原版 Vanilla、Fabric、Quilt、Forge、NeoForge，支持 Fabric API / Quilted Fabric API 一键附带安装 |
 | **规范 `.minecraft` 目录** | 自动在选定目录下创建 `.minecraft`（或复用已有游戏目录），补全 `assets/`、`libraries/`、`versions/` 与非破坏性 `launcher_profiles.json` |
-| **多版本共存与版本隔离** | 在同一个 `.minecraft` 中管理多个 MC 版本，支持开启版本隔离（独立 `versions/<id>/mods/`、`saves/`、`config/`、`resourcepacks/`、`shaderpacks/`） |
+| **多版本共存、自定义命名与版本管理** | 在同一个 `.minecraft` 中管理多个 MC 版本；支持自定义版本名与实时校验、左侧“已安装”标签一键打开版本/mods 目录或安全删除版本 |
 | **单目录加载器安装** | 安装 Mod 加载器时将原版与加载器元数据合并为自包含版本目录，不再额外生成多余的原版版本条目 |
-| **三档下载源与智能回退** | 自动测速 / 优先官方源 / 优先镜像源（BMCLAPI、CreeperHost 等），按白名单前缀精确重写，失败自动回退 |
-| **高可靠性与实时反馈** | 实时字节/文件进度展示、卡死看门狗、全阶段可取消（含元数据规划期）、SHA-1/SHA-256 严格校验通过才报告成功 |
-| **双语界面与工程级日志** | 简体中文 / English 实时切换并持久化；独立日志窗口（支持复制、清屏、自动滚动、直达日志目录），日志固定英文便于排错 |
+| **三档下载源、可调并发与实时测速** | 自动测速 / 优先官方源 / 优先镜像源（BMCLAPI、CreeperHost 等），支持 8 / 16 / 32 / 64 并发线程（默认 16）与实时 MB/s 网速和 ETA 预估 |
+| **高可靠性与严格校验** | 实时字节/文件进度展示、卡死看门狗、全阶段可取消（含规划期）、SHA-1/SHA-256 严格校验通过才报告成功 |
+| **浅色/深色主题与双语日志** | 一键切换浅色 / 深色主题（主窗口、日志窗口与弹窗同步持久化）；简体中文 / English 热切换；独立英文日志窗口便于排错 |
 
 ---
 
@@ -33,10 +33,10 @@
 
 | 产物 | 体积 | 平台 | 运行方式 |
 |---|---|---|---|
-| `MCXZ.exe` | ~11.9 MB | **Windows** | 内嵌 `mcxz.jar` 的单文件原生启动器，双击即用（需本机或同级 `runtime\` 目录有 Java 21） |
-| `mcxz.jar` | ~11.9 MB | **Windows**（发布版） | 自包含 fat jar，需 JDK 21：`java -jar mcxz.jar` |
+| `MCXZ.exe` | ~11.4 MB | **Windows** | 内嵌精简 Windows 运行包的单文件原生启动器，双击即用（需本机或同级 `runtime\` 目录有 Java 21） |
+| `mcxz.jar` | 通用单文件 JAR | **Windows / Linux / macOS**（x64 & ARM64） | 发布页通用 JAR 内嵌五大平台 JavaFX 运行库，启动时按本机 OS/CPU 自动解包加载，需 JDK 21：`java -jar mcxz.jar` |
 
-> **Linux / macOS 说明**：JavaFX 原生二进制与构建平台绑定。发布页提供的 `mcxz.jar` 仅包含 Windows 原生库；Linux / macOS 用户请在对应系统装好 **JDK 21** 后从源码执行 `./gradlew dist` 构建（尚未在本机实测 Linux / macOS 运行，详见 [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md) §7）。
+> **跨平台单文件 `mcxz.jar` 说明**：GitHub Releases 由 `gradlew universalJar` 生成单个跨平台通用 `mcxz.jar`（同时内置 `win`、`linux`、`linux-aarch64`、`mac`、`mac-aarch64` 运行库，并在发布流水线中经过 Windows / Ubuntu / macOS 实机 `--verify-runtime` 冒烟验证）。在任意已安装 **JDK 21** 的系统上直接运行 `java -jar mcxz.jar` 即可；如需仅面向本机平台的精简 JAR，也可从源码执行 `./gradlew dist`。
 
 #### `MCXZ.exe` 运行机制
 - **Java 查找顺序**：`<exe 目录>\runtime\bin` → `%JAVA_HOME%\bin` → `PATH`。在 exe 同目录放入精简 JRE 到 `runtime\` 即可免安装使用。
@@ -84,10 +84,11 @@
 
 ```powershell
 # Windows
-.\gradlew.bat test      # 运行离线单元测试（39 个套件 / 434 个测试）
-.\gradlew.bat check     # 编译（零告警门禁）+ 全部检查
-.\gradlew.bat run       # 直接启动 GUI
-.\gradlew.bat dist      # 构建 dist\mcxz.jar 与 dist\MCXZ.exe
+.\gradlew.bat test          # 运行离线单元测试（41 个套件 / 443 个测试）
+.\gradlew.bat check         # 编译（零告警门禁）+ 全部检查
+.\gradlew.bat run           # 直接启动 GUI
+.\gradlew.bat dist          # 构建本机精简 dist\mcxz.jar 与 dist\MCXZ.exe
+.\gradlew.bat universalJar  # 构建跨平台单文件通用 dist\mcxz.jar（需联网拉取多平台 JavaFX）
 ```
 
 ```bash
@@ -116,7 +117,7 @@
 
 > **验证范围说明**：
 > - 上述 6 项真机安装与启动器识别记录来自 [`docs/LAUNCHER_COMPATIBILITY.md`](docs/LAUNCHER_COMPATIBILITY.md) 的阶段性手工实测（未记录具体 HMCL / PCL 版本号）。
-> - 近期的单版本合并 JSON、`.minecraft` 版本隔离目录、UI 改版与进度修复均已通过 **39 个套件 / 434 个离线单元测试**（0 失败）与 Windows `dist` 构建；真机联网安装与桌面 GUI 交互建议结合实际游戏环境进一步实测。
+> - 近期的单版本合并 JSON、`.minecraft` 版本隔离与管理、自定义版本命名、下载并发/测速、深色主题与单文件通用 JAR 引导机制均已通过 **41 个套件 / 443 个离线单元测试**（0 失败）与 Windows `dist` / 通用 JAR 引导冒烟验证；真机联网安装与桌面 GUI 交互建议结合实际游戏环境进一步实测。
 
 ---
 

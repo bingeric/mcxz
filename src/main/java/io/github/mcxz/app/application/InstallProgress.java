@@ -30,7 +30,21 @@ public record InstallProgress(
         int filesTotal,
         String currentFile,
         String currentStep,
-        AppError error) {
+        AppError error,
+        long bytesPerSecond) {
+
+    /** Backward-compatible constructor without transfer-speed telemetry. */
+    public InstallProgress(
+            Phase phase,
+            long bytesDone,
+            long bytesTotal,
+            int filesDone,
+            int filesTotal,
+            String currentFile,
+            String currentStep,
+            AppError error) {
+        this(phase, bytesDone, bytesTotal, filesDone, filesTotal, currentFile, currentStep, error, 0L);
+    }
 
     /** What the installer is doing right now. */
     public enum Phase {
@@ -82,10 +96,13 @@ public record InstallProgress(
         }
         currentFile = currentFile == null ? "" : currentFile;
         currentStep = currentStep == null ? "" : currentStep;
+        if (bytesPerSecond < 0) {
+            bytesPerSecond = 0L;
+        }
     }
 
     public static InstallProgress idle() {
-        return new InstallProgress(Phase.IDLE, 0, 0, 0, 0, "", "", null);
+        return new InstallProgress(Phase.IDLE, 0, 0, 0, 0, "", "", null, 0L);
     }
 
     /** Fraction complete in {@code [0,1]}; 0 when the total is not known yet. */
@@ -115,19 +132,58 @@ public record InstallProgress(
         if (phase.isTerminal() && phase != Phase.DONE) {
             return phase.label();
         }
+        String base;
         if (bytesTotal > 0) {
-            return io.github.mcxz.app.i18n.Messages.get(
+            base = io.github.mcxz.app.i18n.Messages.get(
                     "progress.summaryBytes",
                     phase.label(),
                     Math.round(fraction() * 100),
                     formatBytes(bytesDone),
                     formatBytes(bytesTotal));
-        }
-        if (filesTotal > 0) {
-            return io.github.mcxz.app.i18n.Messages.get(
+        } else if (filesTotal > 0) {
+            base = io.github.mcxz.app.i18n.Messages.get(
                     "progress.summaryFiles", phase.label(), filesDone, filesTotal);
+        } else {
+            return phase.label();
         }
-        return phase.label();
+        if (phase == Phase.DOWNLOADING && bytesPerSecond > 0) {
+            long eta = estimatedRemainingSeconds();
+            if (eta > 0) {
+                return base + "  " + io.github.mcxz.app.i18n.Messages.get(
+                        "progress.speedEta", formatSpeed(bytesPerSecond), formatDuration(eta));
+            }
+            return base + "  " + formatSpeed(bytesPerSecond);
+        }
+        return base;
+    }
+
+    /** Estimated seconds remaining at the current download rate, or {@code -1} when unavailable. */
+    public long estimatedRemainingSeconds() {
+        if (phase != Phase.DOWNLOADING || bytesPerSecond <= 0 || bytesTotal <= bytesDone) {
+            return -1L;
+        }
+        long remaining = bytesTotal - bytesDone;
+        return Math.max(1L, (remaining + bytesPerSecond - 1) / bytesPerSecond);
+    }
+
+    /** Formats a transfer rate such as {@code "12.4 MB/s"}. */
+    public static String formatSpeed(long bytesPerSecond) {
+        return formatBytes(Math.max(0L, bytesPerSecond)) + "/s";
+    }
+
+    /** Formats a duration in seconds as a compact string such as {@code "45s"} or {@code "2m 15s"}. */
+    public static String formatDuration(long totalSeconds) {
+        long seconds = Math.max(0L, totalSeconds);
+        long hours = seconds / 3600;
+        long minutes = (seconds % 3600) / 60;
+        long secs = seconds % 60;
+        if (hours > 0) {
+            return String.format(Locale.ROOT, "%dh %02dm", hours, minutes);
+        }
+        if (minutes > 0) {
+            return String.format(Locale.ROOT, "%dm %02ds", minutes, secs);
+        }
+        return secs + "s";
     }
 
     /** Formats a byte count with a binary-prefix unit, e.g. {@code "1.2 GB"}. */
@@ -146,23 +202,29 @@ public record InstallProgress(
     }
 
     public InstallProgress withPhase(Phase newPhase) {
+        long speed = newPhase == Phase.DOWNLOADING ? bytesPerSecond : 0L;
         return new InstallProgress(newPhase, bytesDone, bytesTotal, filesDone, filesTotal,
-                currentFile, currentStep, error);
+                currentFile, currentStep, error, speed);
     }
 
     public InstallProgress withCurrentFile(String file) {
         return new InstallProgress(phase, bytesDone, bytesTotal, filesDone, filesTotal,
-                file, currentStep, error);
+                file, currentStep, error, bytesPerSecond);
     }
 
     public InstallProgress withCurrentStep(String step) {
         return new InstallProgress(phase, bytesDone, bytesTotal, filesDone, filesTotal,
-                currentFile, step, error);
+                currentFile, step, error, bytesPerSecond);
+    }
+
+    public InstallProgress withBytesPerSecond(long speed) {
+        return new InstallProgress(phase, bytesDone, bytesTotal, filesDone, filesTotal,
+                currentFile, currentStep, error, Math.max(0L, speed));
     }
 
     public InstallProgress withError(AppError failure) {
         return new InstallProgress(Phase.FAILED, bytesDone, bytesTotal, filesDone, filesTotal,
-                currentFile, currentStep, failure);
+                currentFile, currentStep, failure, 0L);
     }
 
     /**
@@ -202,6 +264,6 @@ public record InstallProgress(
             done = total;
         }
         return new InstallProgress(phase, done, total, finished, counted,
-                currentFile, currentStep, error);
+                currentFile, currentStep, error, bytesPerSecond);
     }
 }

@@ -262,4 +262,29 @@ class InstallProgressTest {
         assertEquals(0.99, progress.fraction(), 1e-9);
         assertFalse(progress.summaryLine().contains("100%"), progress.summaryLine());
     }
+
+    @Test
+    @DisplayName("speed and ETA formatting render human-readable rates and durations")
+    void speedAndEtaTelemetry() {
+        InstallProgress progress = new InstallProgress(
+                InstallProgress.Phase.DOWNLOADING,
+                5L * 1024 * 1024,
+                25L * 1024 * 1024,
+                2,
+                10,
+                "client.jar",
+                "",
+                null,
+                2L * 1024 * 1024);
+
+        assertEquals(10L, progress.estimatedRemainingSeconds());
+        assertEquals("2.0 MB/s", InstallProgress.formatSpeed(2L * 1024 * 1024));
+        assertEquals("10s", InstallProgress.formatDuration(10));
+        assertEquals("2m 05s", InstallProgress.formatDuration(125));
+        assertEquals("1h 02m", InstallProgress.formatDuration(3720));
+
+        String summary = progress.summaryLine();
+        assertTrue(summary.contains("2.0 MB/s"), summary);
+        assertTrue(summary.contains("10s"), summary);
+    }
 }

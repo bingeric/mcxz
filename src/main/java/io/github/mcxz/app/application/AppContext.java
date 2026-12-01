@@ -42,6 +42,7 @@ public final class AppContext {
     private final SourceResolver resolver;
     private final MetadataService metadata;
     private final LoaderRegistry loaders;
+    private final DownloadEngine downloadEngine;
     private final AppService service;
 
     private AppContext(
@@ -49,11 +50,13 @@ public final class AppContext {
             SourceResolver resolver,
             MetadataService metadata,
             LoaderRegistry loaders,
+            DownloadEngine downloadEngine,
             AppService service) {
         this.logger = logger;
         this.resolver = resolver;
         this.metadata = metadata;
         this.loaders = loaders;
+        this.downloadEngine = downloadEngine;
         this.service = service;
     }
 
@@ -142,14 +145,15 @@ public final class AppContext {
                 binaries));
 
         InstallPlanner planner = new InstallPlanner();
-        DownloadEngine engine = DownloadEngine.create(resolver, logger, 8, USER_AGENT);
+        DownloadEngine engine = DownloadEngine.create(
+                resolver, logger, defaultConcurrency(), USER_AGENT);
         ProcessRunner processRunner = new ProcessRunner(logger);
         Installer installer = new Installer(engine, processRunner, logger);
 
         AppService service = new AppService(
                 metadata, loaders, planner, installer, logger, metadataFetcher::invalidate);
         logger.info("MCXZ starting, download source mode: " + mode.name());
-        return new AppContext(logger, resolver, metadata, loaders, service);
+        return new AppContext(logger, resolver, metadata, loaders, engine, service);
     }
 
     /**
@@ -307,9 +311,25 @@ public final class AppContext {
         return loaders;
     }
 
-    /** Maximum concurrent downloads, for the settings UI. */
+    /** Updates the download concurrency used for subsequent installs. */
+    public void setConcurrency(int threads) {
+        downloadEngine.setConcurrency(threads);
+        logger.info("Download concurrency is now " + downloadEngine.concurrency());
+    }
+
+    /** Current download concurrency. */
+    public int concurrency() {
+        return downloadEngine.concurrency();
+    }
+
+    /** Default concurrent download threads. */
     public static int defaultConcurrency() {
-        return 8;
+        return 16;
+    }
+
+    /** Supported preset concurrency levels offered in the settings UI. */
+    public static List<Integer> supportedConcurrencies() {
+        return List.of(8, 16, 32, 64);
     }
 
     private static String version() {

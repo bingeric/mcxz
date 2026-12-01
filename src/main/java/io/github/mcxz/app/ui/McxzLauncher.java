@@ -1,177 +1,292 @@
 package io.github.mcxz.app.ui;
 
-import io.github.mcxz.app.application.AppContext;
-import javafx.application.Application;
-import javafx.scene.Scene;
-import javafx.scene.image.Image;
-import javafx.stage.Stage;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Locale;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 
 /**
- * The JavaFX entry point.
+ * Pure-JDK entry point for MCXZ.
  *
- * <h2>Why this class does not extend Application</h2>
+ * <h2>Why this class has zero JavaFX imports</h2>
  *
- * <p>When JavaFX is on the classpath rather than the module path, launching a
- * class that extends {@link Application} directly fails with "JavaFX runtime
- * components are missing", because the launcher checks for the JavaFX modules
- * before it hands control to the application class. Launching a separate main
- * class that then calls {@link Application#launch} sidesteps that check
- * completely. This is the reason for the otherwise puzzling two-class layout.
+ * <ol>
+ *   <li>When JavaFX is on the unnamed classpath, launching a class that directly
+ *       extends {@code javafx.application.Application} fails with "JavaFX runtime
+ *       components are missing".</li>
+ *   <li>In the universal cross-platform {@code mcxz.jar}, JavaFX artifacts for
+ *       Windows, Linux (x64 &amp; ARM64), and macOS (Intel &amp; Apple Silicon)
+ *       are bundled separately under {@code META-INF/javafx/<platform>/} alongside
+ *       {@code META-INF/app/mcxz-core.jar}. This prevents identical native library
+ *       filenames (such as {@code libglass.dylib} across macOS architectures) from
+ *       overwriting each other. At startup, this launcher detects the host OS/CPU,
+ *       extracts only the matching platform's jars to a local cache directory, and
+ *       launches {@link McxzApplication} in a clean {@link URLClassLoader}.</li>
+ * </ol>
  */
 public final class McxzLauncher {
+
+    private static final String APP_CLASS = "io.github.mcxz.app.ui.McxzApplication";
+    private static final String CORE_JAR_ENTRY = "META-INF/app/mcxz-core.jar";
+    private static final String JAVAFX_PREFIX = "META-INF/javafx/";
 
     private McxzLauncher() {
     }
 
-    public static void main(String[] args) {
-        Application.launch(McxzApplication.class, args);
-    }
+    public static void main(String[] args) throws Exception {
+        boolean verifyOnly = hasFlag(args, "--verify-runtime");
+        String platform = detectPlatform(
+                System.getProperty("os.name", ""),
+                System.getProperty("os.arch", ""));
 
-    /** The actual application, kept separate so the launcher above stays trivial. */
-    public static final class McxzApplication extends Application {
-
-        private static final int WINDOW_WIDTH = 1040;
-        private static final int WINDOW_HEIGHT = 720;
-        private static final int MIN_WIDTH = 760;
-        private static final int MIN_HEIGHT = 520;
-        /** Never open taller or wider than this fraction of the usable screen. */
-        private static final double SCREEN_FILL = 0.92;
-
-        @Override
-        public void start(Stage stage) {
-            // Apply the saved settings before anything renders. Doing it later
-            // means the first frame is drawn in the wrong language and the title
-            // visibly flips a moment after the window appears.
-            io.github.mcxz.app.runtime.UserConfig config =
-                    io.github.mcxz.app.runtime.UserConfig.open();
-            io.github.mcxz.app.i18n.Messages.setLocale(
-                    io.github.mcxz.app.i18n.Messages.fromTag(
-                            config.get(io.github.mcxz.app.runtime.UserConfig.KEY_LANGUAGE, "auto")));
-
-            // Both sinks are wired before anything can log. The UI sink buffers
-            // until the controller exists; the file sink writes from the first line,
-            // so a crash before the window appears still leaves a trace on disk.
-            LogStream uiLog = new LogStream();
-            java.util.function.Consumer<String> fileLog =
-                    io.github.mcxz.app.logging.LogFiles.sink(
-                            io.github.mcxz.app.runtime.UserConfig.defaultDirectory()
-                                    .resolve("logs"));
-
-            AppContext context = AppContext.create(sourceMode(config), uiLog, fileLog);
-            MainController controller = new MainController(context, config);
-            uiLog.attach(controller::appendLogLine);
-
-            Scene scene = new Scene(controller.root(), WINDOW_WIDTH, WINDOW_HEIGHT);
-            loadStylesheet(scene);
-
-            stage.setTitle(io.github.mcxz.app.i18n.Messages.get("app.title"));
-            stage.setScene(scene);
-            // The logical size above is a wish, not a guarantee. On a laptop panel
-            // running at 150%/175% scaling the usable height can be under 650 logical
-            // pixels; fitToScreen clamps both initial and minimum dimensions to the
-            // actual usable screen area so the window never overflows off-screen.
-            fitToScreen(stage);
-            loadIcon(stage);
-            stage.setOnCloseRequest(event -> controller.shutdown());
-            stage.show();
-
-            controller.start();
-        }
-
-        /**
-         * The download-source mode saved in the settings, defaulting to auto.
-         *
-         * <p>Kept here rather than inside the controller because the mode decides
-         * the whole wiring of the source layer, which is built once at start-up.
-         * Changing it takes effect on the next launch, and the UI says so next to
-         * the selector.
-         */
-        private static io.github.mcxz.app.domain.SourceMode sourceMode(
-                io.github.mcxz.app.runtime.UserConfig config) {
-            return io.github.mcxz.app.domain.SourceMode.fromName(
-                    config.get(io.github.mcxz.app.runtime.UserConfig.KEY_SOURCE, "AUTO"));
-        }
-
-        /** Shrinks the opening window and minimum bounds when the usable screen area is smaller. */
-        private void fitToScreen(Stage stage) {
-            var screen = primaryScreen();
-            if (screen == null) {
-                stage.setMinWidth(MIN_WIDTH);
-                stage.setMinHeight(MIN_HEIGHT);
+        if (isJavaFxAvailable(McxzLauncher.class.getClassLoader())) {
+            if (verifyOnly) {
+                Class.forName(APP_CLASS);
+                System.out.println("MCXZ runtime verified (classpath JavaFX, platform=" + platform + ")");
                 return;
             }
-            // Screen.getVisualBounds() already returns coordinates and dimensions in
-            // JavaFX logical pixels (DIP). Dividing by output scale would shrink the
-            // window twice on high-DPI displays and shift multi-monitor coordinates.
-            var bounds = screen.getVisualBounds();
-            double usableWidth = bounds.getWidth();
-            double usableHeight = bounds.getHeight();
-            double originX = bounds.getMinX();
-            double originY = bounds.getMinY();
-
-            double minWidth = Math.min(MIN_WIDTH, Math.max(480, usableWidth * 0.94));
-            double minHeight = Math.min(MIN_HEIGHT, Math.max(400, usableHeight * 0.92));
-            stage.setMinWidth(minWidth);
-            stage.setMinHeight(minHeight);
-
-            double width = Math.max(minWidth,
-                    Math.min(WINDOW_WIDTH, usableWidth * SCREEN_FILL));
-            double height = Math.max(minHeight,
-                    Math.min(WINDOW_HEIGHT, usableHeight * SCREEN_FILL));
-            stage.setWidth(width);
-            stage.setHeight(height);
-            // Centre using the numbers just computed rather than reading them back:
-            // the width and height of a stage that has not been shown yet report NaN
-            // on some window managers, and a NaN coordinate silently cancels the
-            // placement.
-            stage.setX(originX + Math.max(0, (usableWidth - width) / 2));
-            stage.setY(originY + Math.max(0, (usableHeight - height) / 2));
+            invokeLaunchApp(McxzLauncher.class.getClassLoader(), args);
+            return;
         }
 
-        /**
-         * The primary screen, falling back to whatever screen exists.
-         *
-         * <p>{@code Screen.getPrimary()} can answer null on a single-monitor setup
-         * while {@code getScreens()} is not empty, which used to skip the sizing
-         * pass entirely and leave the window at its unscaled default size.
-         */
-        private static javafx.stage.Screen primaryScreen() {
-            var screen = javafx.stage.Screen.getPrimary();
-            if (screen != null) {
-                return screen;
-            }
-            var screens = javafx.stage.Screen.getScreens();
-            return screens.isEmpty() ? null : screens.get(0);
+        Path selfJar = locateSelfJar();
+        if (selfJar == null || !Files.isRegularFile(selfJar)) {
+            throw new IllegalStateException(
+                    "JavaFX runtime is not on the classpath and MCXZ is not running from a universal JAR.");
         }
 
-        private void loadStylesheet(Scene scene) {
-            var resource = McxzLauncher.class.getResource("/io/github/mcxz/app/ui/mcxz.css");
-            if (resource != null) {
-                scene.getStylesheets().add(resource.toExternalForm());
-            }
-            // A missing stylesheet is not fatal: the UI is fully usable with the
-            // default JavaFX theme, so there is nothing to report to the user.
+        List<URL> runtimeUrls = extractUniversalRuntime(
+                selfJar, platform, resolveWritableCacheRoot(selfJar));
+        URLClassLoader loader = new URLClassLoader(
+                runtimeUrls.toArray(URL[]::new),
+                ClassLoader.getPlatformClassLoader());
+        Thread.currentThread().setContextClassLoader(loader);
+
+        if (verifyOnly) {
+            Class.forName("javafx.application.Application", false, loader);
+            Class.forName(APP_CLASS, false, loader);
+            System.out.println("MCXZ universal runtime verified (platform=" + platform
+                    + ", jars=" + runtimeUrls.size() + ")");
+            loader.close();
+            return;
         }
 
-        private void loadIcon(Stage stage) {
-            var resource = McxzLauncher.class.getResource("/io/github/mcxz/app/ui/icon.png");
-            if (resource != null) {
-                stage.getIcons().add(new Image(resource.toExternalForm()));
+        invokeLaunchApp(loader, args);
+    }
+
+    private static boolean hasFlag(String[] args, String flag) {
+        if (args == null) {
+            return false;
+        }
+        for (String arg : args) {
+            if (flag.equals(arg)) {
+                return true;
             }
         }
+        return false;
+    }
 
-        @Override
-        public void stop() {
-            // Controllers shut down through the close handler so a cancelled
-            // install gets the chance to unwind; nothing to do here.
+    private static boolean isJavaFxAvailable(ClassLoader loader) {
+        try {
+            Class.forName("javafx.application.Application", false, loader);
+            Class.forName(APP_CLASS, false, loader);
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
         }
+    }
+
+    private static void invokeLaunchApp(ClassLoader loader, String[] args) throws Exception {
+        try {
+            Class<?> appClass = Class.forName(APP_CLASS, true, loader);
+            Method method = appClass.getMethod("launchApp", String[].class);
+            method.invoke(null, (Object) (args == null ? new String[0] : args));
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Exception ex) {
+                throw ex;
+            }
+            if (cause instanceof Error err) {
+                throw err;
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Maps {@code os.name} and {@code os.arch} to OpenJFX's platform classifier.
+     */
+    static String detectPlatform(String osName, String osArch) {
+        String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
+        String arch = osArch == null ? "" : osArch.toLowerCase(Locale.ROOT);
+        boolean aarch64 = arch.contains("aarch64") || arch.contains("arm64");
+        if (os.contains("win")) {
+            return "win";
+        }
+        if (os.contains("mac") || os.contains("darwin")) {
+            return aarch64 ? "mac-aarch64" : "mac";
+        }
+        if (os.contains("linux") || os.contains("nix") || os.contains("nux")) {
+            return aarch64 ? "linux-aarch64" : "linux";
+        }
+        throw new UnsupportedOperationException(
+                "Unsupported operating system for JavaFX: " + osName + " (" + osArch + ")");
+    }
+
+    /**
+     * Extracts {@code META-INF/app/mcxz-core.jar} and {@code META-INF/javafx/<platform>/*.jar}
+     * from {@code universalJar} into a versioned subdirectory under {@code cacheRoot}.
+     */
+    static List<URL> extractUniversalRuntime(Path universalJar, String platform, Path cacheRoot)
+            throws IOException {
+        long size = Files.size(universalJar);
+        long mtime = Files.getLastModifiedTime(universalJar).toMillis();
+        String fingerprint = platform + "-" + Long.toHexString(size) + "-" + Long.toHexString(mtime);
+        Path targetDir = cacheRoot.resolve(fingerprint);
+        Files.createDirectories(targetDir);
+
+        String platformPrefix = JAVAFX_PREFIX + platform + "/";
+        List<URL> urls = new ArrayList<>();
+        boolean foundCore = false;
+        int javafxCount = 0;
+
+        try (JarFile jar = new JarFile(universalJar.toFile())) {
+            Enumeration<JarEntry> entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                JarEntry entry = entries.nextElement();
+                if (entry.isDirectory()) {
+                    continue;
+                }
+                String name = entry.getName();
+                boolean isCore = CORE_JAR_ENTRY.equals(name);
+                boolean isFx = name.startsWith(platformPrefix) && name.endsWith(".jar");
+                if (!isCore && !isFx) {
+                    continue;
+                }
+                String fileName = name.substring(name.lastIndexOf('/') + 1);
+                if (fileName.isBlank() || fileName.contains("..")) {
+                    continue;
+                }
+                Path out = targetDir.resolve(fileName);
+                extractIfNeeded(jar, entry, out);
+                urls.add(out.toUri().toURL());
+                if (isCore) {
+                    foundCore = true;
+                } else {
+                    javafxCount++;
+                }
+            }
+        }
+
+        if (!foundCore || javafxCount == 0) {
+            throw new IllegalStateException(
+                    "Universal JAR " + universalJar.getFileName()
+                            + " does not bundle runtime artifacts for platform '" + platform
+                            + "' (foundCore=" + foundCore + ", javafxJars=" + javafxCount + ").");
+        }
+        return List.copyOf(urls);
+    }
+
+    private static void extractIfNeeded(JarFile jar, JarEntry entry, Path out) throws IOException {
+        long expectedSize = entry.getSize();
+        if (Files.isRegularFile(out) && expectedSize >= 0 && Files.size(out) == expectedSize) {
+            return;
+        }
+        Path tmp = Files.createTempFile(out.getParent(), out.getFileName().toString() + ".", ".tmp");
+        try (InputStream in = jar.getInputStream(entry)) {
+            Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(tmp, out, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException atomicUnsupported) {
+                Files.move(tmp, out, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    private static Path locateSelfJar() {
+        try {
+            var codeSource = McxzLauncher.class.getProtectionDomain().getCodeSource();
+            if (codeSource == null || codeSource.getLocation() == null) {
+                return null;
+            }
+            URI uri = codeSource.getLocation().toURI();
+            return Path.of(uri).toAbsolutePath().normalize();
+        } catch (URISyntaxException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static Path resolveWritableCacheRoot(Path selfJar) {
+        String override = System.getProperty("mcxz.runtime.dir");
+        if (override != null && !override.isBlank()) {
+            return Path.of(override.trim()).toAbsolutePath().normalize();
+        }
+        List<Path> candidates = new ArrayList<>();
+        candidates.add(runtimeCacheRoot());
+        String tmp = System.getProperty("java.io.tmpdir");
+        if (tmp != null && !tmp.isBlank()) {
+            candidates.add(Path.of(tmp, "mcxz-runtime").toAbsolutePath().normalize());
+        }
+        if (selfJar != null && selfJar.getParent() != null) {
+            candidates.add(selfJar.getParent().resolve("MCXZ-runtime").toAbsolutePath().normalize());
+        }
+        for (Path candidate : candidates) {
+            if (isWritableDirectory(candidate)) {
+                return candidate;
+            }
+        }
+        return candidates.get(0);
+    }
+
+    private static boolean isWritableDirectory(Path dir) {
+        try {
+            Files.createDirectories(dir);
+            Path probe = Files.createTempFile(dir, ".mcxz-probe-", ".tmp");
+            Files.deleteIfExists(probe);
+            return true;
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
+    }
+
+    private static Path runtimeCacheRoot() {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        String home = System.getProperty("user.home", "");
+        if (os.contains("win")) {
+            String localAppData = System.getenv("LOCALAPPDATA");
+            if (localAppData != null && !localAppData.isBlank()) {
+                return Path.of(localAppData, "MCXZ", "runtime").toAbsolutePath().normalize();
+            }
+            return Path.of(home, "AppData", "Local", "MCXZ", "runtime").toAbsolutePath().normalize();
+        }
+        if (os.contains("mac") || os.contains("darwin")) {
+            return Path.of(home, "Library", "Caches", "MCXZ", "runtime").toAbsolutePath().normalize();
+        }
+        String xdgCache = System.getenv("XDG_CACHE_HOME");
+        if (xdgCache != null && !xdgCache.isBlank()) {
+            return Path.of(xdgCache, "mcxz", "runtime").toAbsolutePath().normalize();
+        }
+        return Path.of(home, ".cache", "mcxz", "runtime").toAbsolutePath().normalize();
     }
 
     /** Where the default game directory is guessed from, for the first launch. */
     public static Path defaultGameDirectory() {
-        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         String home = System.getProperty("user.home");
         if (os.contains("win")) {
             String appData = System.getenv("APPDATA");

@@ -27,6 +27,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -54,8 +55,9 @@ public final class DownloadEngine {
     private final HttpClientFacade facade;
     private final SourceResolver resolver;
     private final AppLogger logger;
-    private final int concurrency;
+    private final AtomicInteger concurrency;
     private final String userAgent;
+    private final AtomicLong activeTransferredBytes = new AtomicLong();
 
     /**
      * The HTTP surface the engine needs, isolated so tests can substitute a stub
@@ -83,8 +85,12 @@ public final class DownloadEngine {
         this.facade = Objects.requireNonNull(facade, "facade");
         this.resolver = Objects.requireNonNull(resolver, "resolver");
         this.logger = Objects.requireNonNull(logger, "logger");
-        this.concurrency = Math.max(1, concurrency);
+        this.concurrency = new AtomicInteger(clampConcurrency(concurrency));
         this.userAgent = Objects.requireNonNull(userAgent, "userAgent");
+    }
+
+    private static int clampConcurrency(int threads) {
+        return Math.max(1, Math.min(64, threads));
     }
 
     /** Builds an engine backed by a real {@link HttpFetcher}-based downloader. */
@@ -198,14 +204,16 @@ public final class DownloadEngine {
         List<ManagedFile> skipped = new ArrayList<>();
         Map<String, AppError> failures = new LinkedHashMap<>();
         AtomicLong bytes = new AtomicLong();
+        activeTransferredBytes.set(0L);
 
         // Deduplicate first: a plan legitimately lists the same library twice
         // when two loaders share a dependency, and downloading it twice wastes
         // bandwidth and races on the same temp file.
         List<ManagedFile> unique = deduplicate(files);
-        logger.info("Downloading " + unique.size() + " files (" + concurrency + " at a time)");
+        int threads = concurrency.get();
+        logger.info("Downloading " + unique.size() + " files (" + threads + " at a time)");
 
-        ExecutorService pool = Executors.newFixedThreadPool(concurrency, runnable -> {
+        ExecutorService pool = Executors.newFixedThreadPool(threads, runnable -> {
             Thread thread = new Thread(runnable, "mcxz-download");
             thread.setDaemon(true);
             return thread;
@@ -374,11 +382,16 @@ public final class DownloadEngine {
 
                 try {
                     Path temp = staging.tempFileFor(file.relativePath());
+                    AtomicLong attemptReported = new AtomicLong(0L);
                     FileDownloader.Outcome outcome = facade.fetch(
                             current,
                             file.integrity(),
                             temp,
                             total -> {
+                                long prev = attemptReported.getAndSet(total);
+                                if (total > prev) {
+                                    activeTransferredBytes.addAndGet(total - prev);
+                                }
                                 if (task != null) {
                                     task.reportBytes(total, plannedSize);
                                 }
@@ -618,7 +631,17 @@ public final class DownloadEngine {
     }
 
     public int concurrency() {
-        return concurrency;
+        return concurrency.get();
+    }
+
+    /** Updates the concurrency used by subsequent {@link #downloadAll} calls (clamped to 1..64). */
+    public void setConcurrency(int threads) {
+        concurrency.set(clampConcurrency(threads));
+    }
+
+    /** Network bytes transferred during the current or most recent {@link #downloadAll} batch (excludes skipped files). */
+    public long activeTransferredBytes() {
+        return activeTransferredBytes.get();
     }
 
 }

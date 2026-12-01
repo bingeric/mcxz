@@ -5,7 +5,7 @@ import io.github.mcxz.app.domain.VersionType;
 import io.github.mcxz.app.i18n.Messages;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.Set;
+import java.util.Map;
 import java.util.function.Supplier;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
@@ -23,7 +23,7 @@ final class VersionListCell extends ListCell<MinecraftVersion> {
     private static final DateTimeFormatter DATE_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault());
 
-    private final Supplier<Set<String>> installedVersions;
+    private final Supplier<Map<String, Integer>> installedCountsByMc;
     private final HBox row = new HBox(8);
     private final Label idLabel = new Label();
     private final Label installedBadge = new Label();
@@ -31,8 +31,8 @@ final class VersionListCell extends ListCell<MinecraftVersion> {
     private final Label typeBadge = new Label();
     private final Label dateLabel = new Label();
 
-    VersionListCell(Supplier<Set<String>> installedVersions) {
-        this.installedVersions = installedVersions;
+    VersionListCell(Supplier<Map<String, Integer>> installedCountsByMc) {
+        this.installedCountsByMc = installedCountsByMc;
 
         row.setAlignment(Pos.CENTER_LEFT);
         idLabel.getStyleClass().add("version-cell-id");
@@ -62,9 +62,12 @@ final class VersionListCell extends ListCell<MinecraftVersion> {
 
         idLabel.setText(item.id());
 
-        Set<String> installed = installedVersions.get();
-        boolean isInstalled = installed != null && installed.contains(item.id());
-        installedBadge.setText(Messages.get("app.badge.installed"));
+        Map<String, Integer> counts = installedCountsByMc.get();
+        int installedCount = counts == null ? 0 : counts.getOrDefault(item.id(), 0);
+        boolean isInstalled = installedCount > 0;
+        installedBadge.setText(installedCount > 1
+                ? Messages.get("app.badge.installedCount", installedCount)
+                : Messages.get("app.badge.installed"));
         installedBadge.setVisible(isInstalled);
         installedBadge.setManaged(isInstalled);
 

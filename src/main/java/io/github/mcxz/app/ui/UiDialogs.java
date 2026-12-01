@@ -4,6 +4,7 @@ import io.github.mcxz.app.application.InstallProgress;
 import io.github.mcxz.app.domain.AppError;
 import io.github.mcxz.app.domain.InstallPlan;
 import io.github.mcxz.app.domain.Note;
+import io.github.mcxz.app.filesystem.InstalledVersion;
 import io.github.mcxz.app.i18n.Messages;
 import java.awt.Desktop;
 import java.io.IOException;
@@ -32,7 +33,30 @@ import javafx.stage.Window;
  */
 final class UiDialogs {
 
+    private static volatile boolean darkTheme;
+
     private UiDialogs() {
+    }
+
+    static void setDarkTheme(boolean dark) {
+        darkTheme = dark;
+    }
+
+    static boolean isDarkTheme() {
+        return darkTheme;
+    }
+
+    static void applyThemeClass(javafx.scene.Node node, boolean dark) {
+        if (node == null) {
+            return;
+        }
+        if (dark) {
+            if (!node.getStyleClass().contains("dark")) {
+                node.getStyleClass().add("dark");
+            }
+        } else {
+            node.getStyleClass().remove("dark");
+        }
     }
 
     static void showDirectoryUnavailable(Window owner) {
@@ -238,6 +262,45 @@ final class UiDialogs {
         worker.start();
     }
 
+    static boolean confirmDeleteVersion(Window owner, InstalledVersion version) {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
+        initAlert(
+                alert,
+                owner,
+                Messages.get("dialog.delete.title"),
+                Messages.get("dialog.delete.header", version.id()));
+
+        VBox content = new VBox(10);
+        content.setPadding(new Insets(4, 0, 4, 0));
+
+        Label body = new Label(Messages.get(
+                "dialog.delete.body",
+                version.versionDirectory().toAbsolutePath().normalize().toString()));
+        body.setWrapText(true);
+        content.getChildren().add(body);
+
+        if (version.hasSaves()) {
+            Label warn = new Label(Messages.get("dialog.delete.savesWarning"));
+            warn.setWrapText(true);
+            warn.getStyleClass().add("dialog-warning");
+            content.getChildren().add(warn);
+        }
+
+        ButtonType deleteType = new ButtonType(
+                Messages.get("dialog.delete.confirm"), ButtonBar.ButtonData.OK_DONE);
+        alert.getButtonTypes().setAll(deleteType, ButtonType.CANCEL);
+        alert.getDialogPane().setContent(content);
+        alert.getDialogPane().setPrefWidth(520);
+
+        javafx.scene.Node deleteNode = alert.getDialogPane().lookupButton(deleteType);
+        if (deleteNode != null) {
+            deleteNode.getStyleClass().add("button-cancel");
+        }
+
+        Optional<ButtonType> result = alert.showAndWait();
+        return result.isPresent() && result.get() == deleteType;
+    }
+
     static void applyStylesheet(DialogPane pane) {
         URL css = UiDialogs.class.getResource("/io/github/mcxz/app/ui/mcxz.css");
         if (css != null) {
@@ -246,6 +309,7 @@ final class UiDialogs {
                 pane.getStylesheets().add(url);
             }
         }
+        applyThemeClass(pane, darkTheme);
     }
 
     private static void initAlert(Alert alert, Window owner, String title, String header) {

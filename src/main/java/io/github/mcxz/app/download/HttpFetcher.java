@@ -184,11 +184,12 @@ public final class HttpFetcher {
         URI finalUri = response.uri();
         StreamWatchdog watchdog = null;
         try (InputStream body = response.body()) {
-            watchdog = new StreamWatchdog(body, stallTimeout);
             if (status != 200) {
-                // The body of an error response is not worth reading.
+                // The body of an error response is not worth reading, and we do
+                // not need a stall watchdog thread when we are not streaming it.
                 return BytesResult.failed(errorForStatus(status, uri), status);
             }
+            watchdog = new StreamWatchdog(body, stallTimeout);
             ReadOutcome outcome = readAll(body, watchdog, maxBytes);
             if (outcome.bytes() == null) {
                 return BytesResult.failed(watchdog.stalled()

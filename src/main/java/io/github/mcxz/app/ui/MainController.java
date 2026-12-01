@@ -31,6 +31,7 @@ import io.github.mcxz.app.domain.Note;
 import io.github.mcxz.app.domain.SourceMode;
 import io.github.mcxz.app.domain.VersionCategory;
 import io.github.mcxz.app.filesystem.GameDirectory;
+import io.github.mcxz.app.filesystem.InstalledVersion;
 import io.github.mcxz.app.filesystem.MinecraftLayout;
 import io.github.mcxz.app.i18n.Messages;
 import io.github.mcxz.app.loader.LoaderOptions;
@@ -40,10 +41,12 @@ import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -83,6 +86,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.RowConstraints;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Stage;
@@ -99,6 +103,9 @@ import javafx.util.StringConverter;
 public final class MainController {
 
     private static final String AUTO_LANGUAGE_TAG = "auto";
+    private static final String INSTALLED_TAB_TAG = "INSTALLED";
+    private static final String THEME_DARK = "dark";
+    private static final String THEME_LIGHT = "light";
 
     private final AppContext context;
     private final AppService service;
@@ -137,6 +144,11 @@ public final class MainController {
     private final ComboBox<SourceMode> sourceModeBox = new ComboBox<>();
     private final FormattedCell<SourceMode> sourceModeButtonCell =
             new FormattedCell<>(SourceMode::displayName);
+    private final Label concurrencyLabel = new Label();
+    private final ComboBox<Integer> concurrencyBox = new ComboBox<>();
+    private final FormattedCell<Integer> concurrencyButtonCell =
+            new FormattedCell<>(this::formatConcurrency);
+    private final Button themeButton = new Button();
     private final Button logButton = new Button();
 
     // Directory & isolation card
@@ -158,7 +170,10 @@ public final class MainController {
     private final TextField filterField = new TextField();
     private final Button clearSearchButton = new Button();
     private final ToggleGroup categoryGroup = new ToggleGroup();
+    private final ToggleButton installedTab = new ToggleButton();
     private final ListView<MinecraftVersion> versionList = new ListView<>();
+    private final ListView<InstalledVersion> installedList = new ListView<>();
+    private final Label installedEmptyLabel = new Label();
 
     // Loader & summary cards
     private final Label loaderHeading = new Label();
@@ -167,6 +182,9 @@ public final class MainController {
     private final ComboBox<LoaderVersion> loaderVersionBox = new ComboBox<>();
     private final FormattedCell<LoaderVersion> loaderVersionButtonCell =
             new FormattedCell<>(this::formatLoaderVersion);
+    private final Label customVersionLabel = new Label();
+    private final TextField customVersionField = new TextField();
+    private final Label customVersionHintLabel = new Label();
     private final CheckBox companionApiBox = new CheckBox();
     private final Label companionApiHintLabel = new Label();
 
@@ -187,11 +205,16 @@ public final class MainController {
     private final Button installButton = new Button();
 
     private VersionCategory activeCategory = VersionCategory.RELEASE;
+    private boolean showingInstalledTab;
+    private boolean darkTheme;
+    private volatile List<InstalledVersion> allInstalledVersions = List.of();
     private volatile Set<String> installedVersions = Set.of();
+    private volatile Map<String, Integer> installedCountsByMc = Map.of();
     private String statusTextKey = "status.ready";
     private Object[] statusTextArgs = new Object[0];
     private boolean userTriggeredLanguageChange;
     private boolean userTriggeredSourceChange;
+    private boolean userTriggeredConcurrencyChange;
     private boolean suppressDirectoryPersist;
     private boolean restoringSelection;
     private String lastSelectedVersionId;
@@ -232,6 +255,10 @@ public final class MainController {
 
     public void shutdown() {
         cancelRequested.set(true);
+        flushDirectoryChange();
+        if (config != null) {
+            config.save();
+        }
         worker.shutdownNow();
         logWindow.close();
     }
@@ -337,8 +364,8 @@ public final class MainController {
 
         sourceModeLabel.getStyleClass().add("header-control-label");
         sourceModeLabel.setMinWidth(Region.USE_PREF_SIZE);
-        sourceModeBox.setPrefWidth(160);
-        sourceModeBox.setMinWidth(120);
+        sourceModeBox.setPrefWidth(148);
+        sourceModeBox.setMinWidth(112);
         sourceModeBox.setItems(FXCollections.observableArrayList(SourceMode.values()));
         sourceModeBox.setButtonCell(sourceModeButtonCell);
         sourceModeBox.setCellFactory(list -> new FormattedCell<>(SourceMode::displayName));
@@ -360,23 +387,57 @@ public final class MainController {
             updatePlanSummary();
         });
 
+        concurrencyLabel.getStyleClass().add("header-control-label");
+        concurrencyLabel.setMinWidth(Region.USE_PREF_SIZE);
+        concurrencyBox.setPrefWidth(98);
+        concurrencyBox.setMinWidth(84);
+        concurrencyBox.setItems(FXCollections.observableArrayList(AppContext.supportedConcurrencies()));
+        concurrencyBox.setButtonCell(concurrencyButtonCell);
+        concurrencyBox.setCellFactory(list -> new FormattedCell<>(this::formatConcurrency));
+        concurrencyBox.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(Integer threads) {
+                return threads == null ? "" : formatConcurrency(threads);
+            }
+
+            @Override
+            public Integer fromString(String string) {
+                return AppContext.defaultConcurrency();
+            }
+        });
+        concurrencyBox.getSelectionModel().selectedItemProperty().addListener((obs, oldV, newV) -> {
+            if (newV != null && userTriggeredConcurrencyChange) {
+                onConcurrencyChosen(newV);
+            }
+            updatePlanSummary();
+        });
+
+        themeButton.getStyleClass().addAll("button-secondary", "button-small");
+        themeButton.setMinWidth(Region.USE_PREF_SIZE);
+        themeButton.setOnAction(event -> toggleTheme());
+
         logButton.getStyleClass().addAll("button-secondary", "button-small");
         logButton.setMinWidth(Region.USE_PREF_SIZE);
         logButton.setOnAction(event -> toggleLogWindow());
 
-        HBox controls = new HBox(
-                8,
+        FlowPane controls = new FlowPane(
+                8, 6,
                 sourceModeLabel,
                 sourceModeBox,
+                concurrencyLabel,
+                concurrencyBox,
                 languageCaption,
                 languageBox,
+                themeButton,
                 logButton);
         controls.setAlignment(Pos.CENTER_RIGHT);
-        controls.setMinWidth(Region.USE_PREF_SIZE);
+        controls.setMinWidth(0);
 
         HBox row = new HBox(12, titles, controls);
         row.setAlignment(Pos.CENTER_LEFT);
         row.getStyleClass().add("header-bar");
+        controls.prefWrapLengthProperty().bind(
+                Bindings.max(320.0, row.widthProperty().multiply(0.68)));
         return new VBox(row);
     }
 
@@ -462,6 +523,7 @@ public final class MainController {
         refreshButton.setOnAction(event -> {
             service.resetMetadataCache();
             loadVersions();
+            refreshInstalledVersions();
         });
 
         HBox titleRow = new HBox(8, versionHeading, spacer, versionCountLabel, refreshButton);
@@ -470,7 +532,11 @@ public final class MainController {
         HBox.setHgrow(filterField, Priority.ALWAYS);
         filterField.textProperty().addListener((obs, oldV, newV) -> {
             updateClearSearchVisibility();
-            applyFilter();
+            if (showingInstalledTab) {
+                applyInstalledFilter();
+            } else {
+                applyFilter();
+            }
         });
 
         clearSearchButton.getStyleClass().add("button-icon");
@@ -497,6 +563,12 @@ public final class MainController {
             categoryTabs.put(category, tab);
             tabBar.getChildren().add(tab);
         }
+        installedTab.getStyleClass().add("pill-tab");
+        installedTab.setMinWidth(Region.USE_PREF_SIZE);
+        installedTab.setToggleGroup(categoryGroup);
+        installedTab.setUserData(INSTALLED_TAB_TAG);
+        tabBar.getChildren().add(installedTab);
+
         categoryGroup.selectedToggleProperty().addListener((obs, oldT, newT) -> {
             if (newT == null) {
                 if (oldT != null) {
@@ -504,21 +576,43 @@ public final class MainController {
                 }
                 return;
             }
-            selectCategory((VersionCategory) newT.getUserData());
+            Object data = newT.getUserData();
+            if (INSTALLED_TAB_TAG.equals(data)) {
+                showInstalledView(true);
+            } else if (data instanceof VersionCategory cat) {
+                showInstalledView(false);
+                selectCategory(cat);
+            }
         });
 
         versionList.getStyleClass().add("version-list");
         versionList.setMinHeight(120);
         versionList.setPrefHeight(260);
-        versionList.setCellFactory(list -> new VersionListCell(() -> installedVersions));
+        versionList.setCellFactory(list -> new VersionListCell(() -> installedCountsByMc));
         versionList.getSelectionModel().selectedItemProperty().addListener((obs, oldV, newV) -> {
             if (!restoringSelection) {
                 onVersionSelected(newV);
             }
         });
-        VBox.setVgrow(versionList, Priority.ALWAYS);
 
-        VBox card = new VBox(8, titleRow, searchRow, tabBar, versionList);
+        installedEmptyLabel.getStyleClass().add("muted");
+        installedEmptyLabel.setWrapText(true);
+        installedList.getStyleClass().add("version-list");
+        installedList.setMinHeight(120);
+        installedList.setPrefHeight(260);
+        installedList.setPlaceholder(installedEmptyLabel);
+        installedList.setCellFactory(list -> new InstalledVersionCell(
+                item -> UiDialogs.openDirectory(ownerWindow(), item.versionDirectory()),
+                item -> UiDialogs.openDirectory(ownerWindow(), item.modsDirectory()),
+                this::onDeleteInstalledVersion));
+        installedList.setVisible(false);
+        installedList.setManaged(false);
+
+        StackPane listStack = new StackPane(versionList, installedList);
+        listStack.setMinHeight(120);
+        VBox.setVgrow(listStack, Priority.ALWAYS);
+
+        VBox card = new VBox(8, titleRow, searchRow, tabBar, listStack);
         card.getStyleClass().add("card");
         card.setMinWidth(0);
         card.setMinHeight(0);
@@ -574,9 +668,20 @@ public final class MainController {
         });
         loaderVersionBox.getSelectionModel().selectedItemProperty().addListener((obs, oldV, newV) -> {
             updateCompanionApiHint();
+            updateCustomVersionFeedback();
             updatePlanSummary();
         });
         VBox loaderVersionRow = new VBox(5, loaderVersionLabel, loaderVersionBox);
+
+        customVersionField.setMaxWidth(Double.MAX_VALUE);
+        customVersionField.textProperty().addListener((obs, oldV, newV) -> {
+            updateCustomVersionFeedback();
+            updatePlanSummary();
+        });
+        customVersionHintLabel.getStyleClass().add("muted");
+        customVersionHintLabel.setWrapText(true);
+        customVersionHintLabel.setMinHeight(Region.USE_PREF_SIZE);
+        VBox customVersionRow = new VBox(5, customVersionLabel, customVersionField, customVersionHintLabel);
 
         companionApiBox.setVisible(false);
         companionApiBox.setManaged(false);
@@ -590,7 +695,8 @@ public final class MainController {
         companionApiHintLabel.setVisible(false);
         companionApiHintLabel.setManaged(false);
 
-        VBox card = new VBox(10, loaderHeading, loaderFlow, loaderVersionRow, companionApiBox, companionApiHintLabel);
+        VBox card = new VBox(10, loaderHeading, loaderFlow, loaderVersionRow,
+                customVersionRow, companionApiBox, companionApiHintLabel);
         card.getStyleClass().add("card");
         card.setMinWidth(0);
         card.setMinHeight(Region.USE_PREF_SIZE);
@@ -703,7 +809,9 @@ public final class MainController {
         }
 
         selectStoredSourceMode();
+        selectStoredConcurrency();
         selectStoredLanguage();
+        restoreStoredTheme();
         updateDirectoryPreview();
     }
 
@@ -722,6 +830,7 @@ public final class MainController {
     private void onSourceModeChosen(SourceMode mode) {
         if (config != null) {
             config.setEnum(UserConfig.KEY_SOURCE, mode);
+            config.save();
         }
         context.setSourceMode(mode);
         service.resetMetadataCache();
@@ -730,6 +839,54 @@ public final class MainController {
         if (allVersions.isEmpty() && !activeRun.get()) {
             loadVersions();
         }
+    }
+
+    private void selectStoredConcurrency() {
+        int fallback = AppContext.defaultConcurrency();
+        int stored = config == null ? fallback : config.getInt(UserConfig.KEY_CONCURRENCY, fallback);
+        List<Integer> presets = AppContext.supportedConcurrencies();
+        int chosen = presets.contains(stored) ? stored : fallback;
+        userTriggeredConcurrencyChange = false;
+        try {
+            concurrencyBox.getSelectionModel().select(Integer.valueOf(chosen));
+            context.setConcurrency(chosen);
+        } finally {
+            userTriggeredConcurrencyChange = true;
+        }
+    }
+
+    private void onConcurrencyChosen(int threads) {
+        if (config != null) {
+            config.set(UserConfig.KEY_CONCURRENCY, Integer.toString(threads));
+            config.save();
+        }
+        context.setConcurrency(threads);
+        logThroughLogger("status.concurrencyChanged", threads);
+    }
+
+    private void restoreStoredTheme() {
+        String stored = config == null ? THEME_LIGHT : config.get(UserConfig.KEY_THEME, THEME_LIGHT);
+        applyTheme(THEME_DARK.equalsIgnoreCase(stored), false);
+    }
+
+    private void toggleTheme() {
+        applyTheme(!darkTheme, true);
+    }
+
+    private void applyTheme(boolean dark, boolean persist) {
+        darkTheme = dark;
+        UiDialogs.setDarkTheme(dark);
+        UiDialogs.applyThemeClass(root, dark);
+        logWindow.setDarkTheme(dark);
+        updateThemeButtonText();
+        if (persist && config != null) {
+            config.set(UserConfig.KEY_THEME, dark ? THEME_DARK : THEME_LIGHT);
+            config.save();
+        }
+    }
+
+    private void updateThemeButtonText() {
+        themeButton.setText(Messages.get(darkTheme ? "app.button.theme.light" : "app.button.theme.dark"));
     }
 
     private void selectStoredLanguage() {
@@ -749,6 +906,7 @@ public final class MainController {
     private void onLanguageChosen(String tag) {
         if (config != null) {
             config.set(UserConfig.KEY_LANGUAGE, tag);
+            config.save();
         }
         Messages.setLocale(Messages.fromTag(tag));
     }
@@ -756,6 +914,7 @@ public final class MainController {
     private void saveBooleanConfig(String key, boolean value) {
         if (config != null && !suppressDirectoryPersist) {
             config.set(key, Boolean.toString(value));
+            config.save();
         }
     }
 
@@ -778,6 +937,7 @@ public final class MainController {
             String raw = directoryField.getText();
             if (raw != null && !raw.isBlank()) {
                 config.set(UserConfig.KEY_GAME_DIR, raw.trim());
+                config.save();
             }
         }
     }
@@ -823,22 +983,107 @@ public final class MainController {
         Path resolved = resolvedGameDirectory();
         long gen = installedScanGen.incrementAndGet();
         if (resolved == null) {
+            allInstalledVersions = List.of();
             installedVersions = Set.of();
+            installedCountsByMc = Map.of();
             updateDirectoryPreview();
+            updateInstalledTabLabel();
+            applyInstalledFilter();
             versionList.refresh();
+            updateCustomVersionFeedback();
             return;
         }
         worker.submit(() -> {
-            Set<String> found = Set.copyOf(GameDirectory.listInstalledVersions(resolved));
+            List<InstalledVersion> found = service.listInstalledVersions(resolved);
+            Set<String> ids = found.stream()
+                    .map(InstalledVersion::id)
+                    .collect(Collectors.toUnmodifiableSet());
+            Map<String, Integer> byMc = new HashMap<>();
+            for (InstalledVersion iv : found) {
+                byMc.merge(iv.minecraftVersion(), 1, Integer::sum);
+                if (!iv.id().equals(iv.minecraftVersion())) {
+                    byMc.merge(iv.id(), 1, Integer::sum);
+                }
+            }
+            Map<String, Integer> counts = Map.copyOf(byMc);
             Platform.runLater(() -> {
                 if (gen != installedScanGen.get()) {
                     return;
                 }
-                installedVersions = found;
+                allInstalledVersions = found;
+                installedVersions = ids;
+                installedCountsByMc = counts;
                 updateDirectoryPreview();
+                updateInstalledTabLabel();
+                applyInstalledFilter();
                 versionList.refresh();
+                updateCustomVersionFeedback();
             });
         });
+    }
+
+    private void showInstalledView(boolean show) {
+        showingInstalledTab = show;
+        versionList.setVisible(!show);
+        versionList.setManaged(!show);
+        installedList.setVisible(show);
+        installedList.setManaged(show);
+        if (show) {
+            applyInstalledFilter();
+        } else {
+            versionCountLabel.setText(Messages.get("app.label.versionCount", versionList.getItems().size()));
+        }
+    }
+
+    private void applyInstalledFilter() {
+        String query = filterField.getText() == null
+                ? ""
+                : filterField.getText().trim().toLowerCase(Locale.ROOT);
+        List<InstalledVersion> filtered = new ArrayList<>();
+        for (InstalledVersion iv : allInstalledVersions) {
+            if (!query.isEmpty()
+                    && !iv.id().toLowerCase(Locale.ROOT).contains(query)
+                    && !iv.minecraftVersion().toLowerCase(Locale.ROOT).contains(query)
+                    && !iv.loaderSummary().toLowerCase(Locale.ROOT).contains(query)) {
+                continue;
+            }
+            filtered.add(iv);
+        }
+        installedList.setItems(FXCollections.observableArrayList(filtered));
+        if (showingInstalledTab) {
+            versionCountLabel.setText(Messages.get("app.label.versionCount", filtered.size()));
+        }
+    }
+
+    private void updateInstalledTabLabel() {
+        int count = allInstalledVersions.size();
+        installedTab.setText(count > 0
+                ? Messages.get("app.tab.installed") + " (" + count + ")"
+                : Messages.get("app.tab.installed"));
+    }
+
+    private void onDeleteInstalledVersion(InstalledVersion item) {
+        if (item == null || activeRun.get()) {
+            return;
+        }
+        Path resolved = resolvedGameDirectory();
+        if (resolved == null) {
+            return;
+        }
+        if (!UiDialogs.confirmDeleteVersion(ownerWindow(), item)) {
+            return;
+        }
+        background(() -> {
+            service.deleteInstalledVersion(resolved, item.id());
+            return item.id();
+        }, deletedId -> {
+            setStatusKey("status.versionDeleted", deletedId);
+            refreshInstalledVersions();
+        }, error -> UiDialogs.showAppError(
+                ownerWindow(),
+                Messages.get("dialog.error.title"),
+                Messages.get("dialog.delete.title"),
+                error));
     }
 
     private void loadVersions() {
@@ -901,7 +1146,9 @@ public final class MainController {
         MinecraftVersion nextSelection = null;
         try {
             versionList.setItems(FXCollections.observableArrayList(filtered));
-            versionCountLabel.setText(Messages.get("app.label.versionCount", filtered.size()));
+            if (!showingInstalledTab) {
+                versionCountLabel.setText(Messages.get("app.label.versionCount", filtered.size()));
+            }
 
             if (previouslySelected != null && filtered.contains(previouslySelected)) {
                 versionList.getSelectionModel().select(previouslySelected);
@@ -1056,10 +1303,67 @@ public final class MainController {
         return selected == null ? LoaderId.VANILLA : (LoaderId) selected.getUserData();
     }
 
+    private String currentDefaultVersionId() {
+        MinecraftVersion mc = versionList.getSelectionModel().getSelectedItem();
+        if (mc == null) {
+            return "";
+        }
+        LoaderId loader = selectedLoader();
+        if (!loader.isModLoader()) {
+            return service.defaultVersionId(mc.id(), loader, "");
+        }
+        LoaderVersion lv = loaderVersionBox.getSelectionModel().getSelectedItem();
+        if (lv == null) {
+            return "";
+        }
+        return service.defaultVersionId(mc.id(), loader, lv.version());
+    }
+
+    private String trimmedCustomVersionName() {
+        String raw = customVersionField.getText();
+        return raw == null ? "" : raw.trim();
+    }
+
+    private boolean isCustomVersionNameValid() {
+        String custom = trimmedCustomVersionName();
+        return custom.isEmpty() || GameDirectory.isValidVersionId(custom);
+    }
+
+    private void updateCustomVersionFeedback() {
+        String defaultId = currentDefaultVersionId();
+        customVersionField.setPromptText(defaultId);
+
+        String custom = trimmedCustomVersionName();
+        customVersionField.getStyleClass().remove("text-field-invalid");
+        customVersionHintLabel.getStyleClass().removeAll("muted", "hint-error", "hint-warning");
+
+        if (!custom.isEmpty() && !GameDirectory.isValidVersionId(custom)) {
+            customVersionField.getStyleClass().add("text-field-invalid");
+            customVersionHintLabel.getStyleClass().add("hint-error");
+            customVersionHintLabel.setText(Messages.get("app.hint.customVersionName.invalid"));
+            return;
+        }
+
+        String effectiveId = custom.isEmpty() ? defaultId : custom;
+        if (!effectiveId.isEmpty() && installedVersions.contains(effectiveId)) {
+            customVersionHintLabel.getStyleClass().add("hint-warning");
+            customVersionHintLabel.setText(Messages.get("app.hint.customVersionName.exists", effectiveId));
+            return;
+        }
+
+        customVersionHintLabel.getStyleClass().add("muted");
+        if (!defaultId.isEmpty()) {
+            customVersionHintLabel.setText(Messages.get("app.hint.customVersionName.default", defaultId));
+        } else {
+            customVersionHintLabel.setText("");
+        }
+    }
+
     private void updatePlanSummary() {
         MinecraftVersion mc = versionList.getSelectionModel().getSelectedItem();
         LoaderId loader = selectedLoader();
         Path resolved = resolvedGameDirectory();
+        updateCustomVersionFeedback();
 
         summaryDirValLabel.setText(resolved == null ? "-" : resolved.toString());
         summaryIsoValLabel.setText(versionIsolationBox.isSelected()
@@ -1080,6 +1384,8 @@ public final class MainController {
             return;
         }
 
+        String customName = trimmedCustomVersionName();
+        String detailText;
         if (loader.isModLoader()) {
             LoaderVersion lv = loaderVersionBox.getSelectionModel().getSelectedItem();
             if (lv == null) {
@@ -1088,13 +1394,17 @@ public final class MainController {
                 installButton.setDisable(true);
                 return;
             }
-            summaryVersionValLabel.setText(mc.id() + " + " + loader.displayName() + " " + lv.version());
+            detailText = mc.id() + " + " + loader.displayName() + " " + lv.version();
         } else {
-            summaryVersionValLabel.setText(mc.id() + " (" + loader.displayName() + ")");
+            detailText = mc.id() + " (" + loader.displayName() + ")";
         }
 
+        summaryVersionValLabel.setText(customName.isEmpty()
+                ? detailText
+                : customName + " [" + detailText + "]");
+
         if (!activeRun.get()) {
-            installButton.setDisable(false);
+            installButton.setDisable(!isCustomVersionNameValid());
         }
     }
 
@@ -1123,10 +1433,17 @@ public final class MainController {
             loaderVersion = chosen.version();
         }
 
+        String customName = trimmedCustomVersionName();
+        if (!customName.isEmpty() && !GameDirectory.isValidVersionId(customName)) {
+            updateCustomVersionFeedback();
+            return;
+        }
+
         boolean mirror = sourceModeBox.getValue() == null
                 || sourceModeBox.getValue().prefersMirrorMetadata();
         boolean includeApi = companionApiBox.isVisible() && companionApiBox.isSelected();
-        LoaderOptions options = new LoaderOptions(includeApi, versionIsolationBox.isSelected());
+        LoaderOptions options = new LoaderOptions(
+                includeApi, versionIsolationBox.isSelected(), customName);
 
         cancelRequested.set(false);
         pendingProgress.set(null);
@@ -1333,11 +1650,15 @@ public final class MainController {
         for (ToggleButton tab : categoryTabs.values()) {
             tab.setDisable(busy);
         }
+        installedTab.setDisable(busy);
+        installedList.setDisable(busy);
         loaderVersionBox.setDisable(busy || !selectedLoader().isModLoader() || loaderVersionBox.getItems().isEmpty());
+        customVersionField.setDisable(busy);
         refreshButton.setDisable(busy);
         filterField.setDisable(busy);
         clearSearchButton.setDisable(busy);
         sourceModeBox.setDisable(busy);
+        concurrencyBox.setDisable(busy);
         companionApiBox.setDisable(busy);
         languageBox.setDisable(busy);
         if (!busy) {
@@ -1363,6 +1684,8 @@ public final class MainController {
         subtitleLabel.setText(Messages.get("app.subtitle"));
         languageCaption.setText(Messages.get("app.label.language"));
         sourceModeLabel.setText(Messages.get("app.label.source"));
+        concurrencyLabel.setText(Messages.get("app.label.concurrency"));
+        updateThemeButtonText();
         logButton.setText(Messages.get("app.button.logs"));
         viewMenu.setText(Messages.get("menu.view"));
         refreshLogMenuItem();
@@ -1380,15 +1703,20 @@ public final class MainController {
         refreshButton.setText(Messages.get("app.button.refresh"));
         filterField.setPromptText(Messages.get("app.label.search"));
         clearSearchButton.setText(Messages.get("app.button.clearSearch"));
-        versionCountLabel.setText(Messages.get("app.label.versionCount", versionList.getItems().size()));
+        versionCountLabel.setText(Messages.get("app.label.versionCount",
+                showingInstalledTab ? installedList.getItems().size() : versionList.getItems().size()));
+        installedEmptyLabel.setText(Messages.get("app.installed.empty"));
         updateCategoryCounts();
+        updateInstalledTabLabel();
         versionList.refresh();
+        installedList.refresh();
 
         loaderHeading.setText(Messages.get("app.section.loader"));
         for (var entry : loaderRadios.entrySet()) {
             entry.getValue().setText(entry.getKey().displayName());
         }
         loaderVersionLabel.setText(Messages.get("app.label.loaderVersion"));
+        customVersionLabel.setText(Messages.get("app.label.customVersionName"));
         companionApiBox.setText(Messages.get(companionApiLabelKey()));
         updateCompanionApiHint();
 
@@ -1413,14 +1741,20 @@ public final class MainController {
         // (replacing setButtonCell on an already-selected ComboBox clears its label).
         languageButtonCell.refresh();
         sourceModeButtonCell.refresh();
+        concurrencyButtonCell.refresh();
         loaderVersionButtonCell.refresh();
         languageBox.setCellFactory(list -> new FormattedCell<>(this::languageLabel));
         sourceModeBox.setCellFactory(list -> new FormattedCell<>(SourceMode::displayName));
+        concurrencyBox.setCellFactory(list -> new FormattedCell<>(this::formatConcurrency));
         loaderVersionBox.setCellFactory(list -> new FormattedCell<>(this::formatLoaderVersion));
 
         updateDirectoryPreview();
         updatePlanSummary();
         updateStageTitle();
+    }
+
+    private String formatConcurrency(Integer threads) {
+        return Messages.get("app.concurrency.option", threads);
     }
 
     private String formatLoaderVersion(LoaderVersion item) {

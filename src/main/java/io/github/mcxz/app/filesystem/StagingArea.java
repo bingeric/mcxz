@@ -129,10 +129,20 @@ public final class StagingArea {
      */
     public Path tempFileFor(String relativePath) throws IOException {
         Objects.requireNonNull(relativePath, "relativePath");
-        String safeName = Integer.toHexString(relativePath.hashCode()) + "-" + sanitize(relativePath);
+        String safeName = shortHash(relativePath) + "-" + sanitize(relativePath);
         Path temp = directory.resolve(safeName);
         Files.createDirectories(temp.getParent());
         return temp;
+    }
+
+    private static String shortHash(String text) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash, 0, 8);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is required by the JDK but missing", e);
+        }
     }
 
     private static String sanitize(String relativePath) {
