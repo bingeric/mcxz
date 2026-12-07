@@ -5,9 +5,9 @@
 ![Java 21](https://img.shields.io/badge/Java-21%20LTS-orange)
 ![Platform](https://img.shields.io/badge/platform-Windows%20(verified)%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
-面向 Minecraft Java Edition 的轻量级独立安装工具。可将**原版**或 **Fabric / Quilt / Forge / NeoForge** 装入指定 `.minecraft` 目录，生成规范的版本布局与版本隔离结构，交给 HMCL、PCL2、官方启动器等直接识别与启动。
+面向 Minecraft Java Edition 的轻量级独立安装工具。可将**原版**、**Fabric / Quilt / Forge / NeoForge**、**整合包（Modrinth `.mrpack` / CurseForge `.zip`）**以及 **Modrinth 模组、光影、材质包**装入指定 `.minecraft` 目录，生成规范的版本布局与版本隔离结构，交给 HMCL、PCL2、官方启动器等直接识别与启动。
 
-> **MCXZ 不是启动器。** 它不登录账号、不启动游戏、不提供内置模组市场。
+> **MCXZ 不是启动器。** 它不登录账号、不启动游戏。
 
 ---
 
@@ -16,6 +16,8 @@
 | 能力 | 说明 |
 |---|---|
 | **五端支持** | 原版 Vanilla、Fabric、Quilt、Forge、NeoForge，支持 Fabric API / Quilted Fabric API 一键附带安装 |
+| **整合包安装** | 支持本地拖拽导入 Modrinth (`.mrpack`) 与 CurseForge (`.zip`) 整合包，以及 Modrinth 在线一键搜索安装；自动安装基础 MC+加载器、校验 SHA-1/SHA-512 下载文件并安全解压 `overrides/` |
+| **社区资源下载（Modrinth）** | 免 API Key 浏览并下载 Modrinth 模组（自动解析勾选必需依赖）、整合包、光影（`shaderpacks/`）与材质包（`resourcepacks/`），支持按已安装版本自动联动 MC 版本与加载器筛选（CurseForge 已预留统一接口与占位引导） |
 | **规范 `.minecraft` 目录** | 自动在选定目录下创建 `.minecraft`（或复用已有游戏目录），补全 `assets/`、`libraries/`、`versions/` 与非破坏性 `launcher_profiles.json` |
 | **多版本共存、自定义命名与版本管理** | 在同一个 `.minecraft` 中管理多个 MC 版本；支持自定义版本名与实时校验、左侧“已安装”标签一键打开版本/mods 目录或安全删除版本 |
 | **单目录加载器安装** | 安装 Mod 加载器时将原版与加载器元数据合并为自包含版本目录，不再额外生成多余的原版版本条目 |
@@ -84,7 +86,7 @@
 
 ```powershell
 # Windows
-.\gradlew.bat test          # 运行离线单元测试（41 个套件 / 443 个测试）
+.\gradlew.bat test          # 运行离线单元测试（47 个套件 / 457 个测试）
 .\gradlew.bat check         # 编译（零告警门禁）+ 全部检查
 .\gradlew.bat run           # 直接启动 GUI
 .\gradlew.bat dist          # 构建本机精简 dist\mcxz.jar 与 dist\MCXZ.exe
@@ -117,7 +119,7 @@
 
 > **验证范围说明**：
 > - 上述 6 项真机安装与启动器识别记录来自 [`docs/LAUNCHER_COMPATIBILITY.md`](docs/LAUNCHER_COMPATIBILITY.md) 的阶段性手工实测（未记录具体 HMCL / PCL 版本号）。
-> - 近期的单版本合并 JSON、`.minecraft` 版本隔离与管理、自定义版本命名、下载并发/测速、深色主题与单文件通用 JAR 引导机制均已通过 **41 个套件 / 443 个离线单元测试**（0 失败）与 Windows `dist` / 通用 JAR 引导冒烟验证；真机联网安装与桌面 GUI 交互建议结合实际游戏环境进一步实测。
+> - 近期的整合包安装（`.mrpack` / CurseForge `.zip`）、Modrinth 社区资源下载（Mods / 整合包 / 光影 / 材质包）、单版本合并 JSON、`.minecraft` 版本隔离与管理、自定义版本命名、下载并发/测速、深色主题与单文件通用 JAR 引导机制均已通过 **47 个套件 / 457 个离线单元测试**（0 失败）与 Windows `dist` / 通用 JAR 引导冒烟验证；真机联网安装与桌面 GUI 交互建议结合实际游戏环境进一步实测。
 
 ---
 

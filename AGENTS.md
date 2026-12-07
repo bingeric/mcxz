@@ -5,9 +5,10 @@
 
 ## 0. 项目一句话
 
-轻量、跨平台、带 GUI 的 **Minecraft Java Edition 安装工具**：把原版 Minecraft 与
-Fabric / Quilt / Forge / NeoForge 安装到**用户指定的游戏目录**，让 HMCL、PCL 等现有
-启动器能够识别并启动它。**它不是启动器**：不做账号认证、不启动游戏、不做模组市场。
+轻量、跨平台、带 GUI 的 **Minecraft Java Edition 安装工具**：把原版 Minecraft、
+Fabric / Quilt / Forge / NeoForge、整合包（Modrinth `.mrpack` / CurseForge `.zip`）
+以及 Modrinth 社区资源（模组、光影、材质包）安装到**用户指定的游戏目录**，让 HMCL、PCL 等现有
+启动器能够识别并启动它。**它不是启动器**：不做账号认证、不启动游戏。
 
 - 许可证：**GPL-3.0-only**（见 `LICENSE`、`docs/adr/0001-license-and-code-provenance.md`）
 - 技术栈：Java 21 LTS · JavaFX · Gradle Wrapper · Jackson · `java.net.http` · JUnit 5

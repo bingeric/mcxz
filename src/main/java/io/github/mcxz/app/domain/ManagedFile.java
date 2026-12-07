@@ -1,6 +1,7 @@
 package io.github.mcxz.app.domain;
 
 import java.net.URI;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -23,11 +24,22 @@ public record ManagedFile(
         String relativePath,
         FileIntegrity integrity,
         URI urlToDownload,
-        boolean executable) {
+        boolean executable,
+        List<URI> fallbackUrls) {
+
+    /** Backward-compatible constructor with no extra fallback URLs. */
+    public ManagedFile(
+            String relativePath,
+            FileIntegrity integrity,
+            URI urlToDownload,
+            boolean executable) {
+        this(relativePath, integrity, urlToDownload, executable, List.of());
+    }
 
     public ManagedFile {
         Objects.requireNonNull(relativePath, "relativePath");
         Objects.requireNonNull(integrity, "integrity");
+        fallbackUrls = fallbackUrls == null ? List.of() : List.copyOf(fallbackUrls);
         if (relativePath.isBlank()) {
             throw new IllegalArgumentException("relativePath must not be blank");
         }

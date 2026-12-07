@@ -350,7 +350,12 @@ public final class DownloadEngine {
         }
 
         URI primary = file.urlToDownload();
-        List<URI> candidates = candidateUrls(primary);
+        List<URI> candidates = new ArrayList<>(candidateUrls(primary));
+        for (URI fallback : file.fallbackUrls()) {
+            if (fallback != null && HttpClients.isSecure(fallback) && !candidates.contains(fallback)) {
+                candidates.add(fallback);
+            }
+        }
         AppError lastError = null;
         int attempt = 0;
 
@@ -584,13 +589,16 @@ public final class DownloadEngine {
             if (integrity.hasSize() && Files.size(target) != integrity.size()) {
                 return false;
             }
-            if (!integrity.sha1().isEmpty()) {
-                return StagingArea.verifySha1(target, integrity.sha1());
+            if (!integrity.sha1().isEmpty() && !StagingArea.verifySha1(target, integrity.sha1())) {
+                return false;
             }
-            if (!integrity.sha256().isEmpty()) {
-                return StagingArea.verifySha256(target, integrity.sha256());
+            if (!integrity.sha256().isEmpty() && !StagingArea.verifySha256(target, integrity.sha256())) {
+                return false;
             }
-            return false;
+            if (!integrity.sha512().isEmpty() && !StagingArea.verifySha512(target, integrity.sha512())) {
+                return false;
+            }
+            return integrity.hasAnyHash();
         } catch (IOException e) {
             return false;
         }

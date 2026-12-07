@@ -203,7 +203,8 @@ class MessagesTest {
         // Everything else must differ, or the Chinese bundle is just a copy.
         java.util.Set<String> brandNames = java.util.Set.of(
                 "loader.vanilla", "loader.fabric", "loader.quilt",
-                "loader.forge", "loader.neoforge");
+                "loader.forge", "loader.neoforge",
+                "platform.modrinth", "platform.curseforge");
         java.util.List<String> untranslated = english.keySet().stream()
                 .filter(key -> !brandNames.contains(key))
                 .filter(key -> english.getString(key).equals(chinese.getString(key)))

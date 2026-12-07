@@ -3,6 +3,11 @@ package io.github.mcxz.app.application;
 import io.github.mcxz.app.domain.AppError;
 import io.github.mcxz.app.domain.ErrorType;
 import io.github.mcxz.app.domain.InstallPlan;
+import io.github.mcxz.app.domain.ManagedFile;
+import io.github.mcxz.app.download.DownloadEngine;
+import io.github.mcxz.app.filesystem.GameDirectory;
+import io.github.mcxz.app.filesystem.InstalledVersion;
+import io.github.mcxz.app.filesystem.StagingArea;
 import io.github.mcxz.app.i18n.Messages;
 import io.github.mcxz.app.domain.LoaderId;
 import io.github.mcxz.app.domain.MinecraftVersion;
@@ -16,12 +21,25 @@ import io.github.mcxz.app.metadata.AssetIndexFile;
 import io.github.mcxz.app.metadata.MetadataService;
 import io.github.mcxz.app.metadata.VersionJson;
 import io.github.mcxz.app.metadata.VersionManifest;
+import io.github.mcxz.app.modpack.ModpackInstaller;
+import io.github.mcxz.app.modpack.ModpackManifest;
+import io.github.mcxz.app.modpack.ModpackParser;
+import io.github.mcxz.app.resource.DependencyResolver;
+import io.github.mcxz.app.resource.PlatformId;
+import io.github.mcxz.app.resource.ResourceInstaller;
+import io.github.mcxz.app.resource.ResourcePlatform;
+import io.github.mcxz.app.resource.ResourceType;
+import io.github.mcxz.app.resource.ResourceVersion;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * The use cases the UI is allowed to call.
@@ -44,6 +62,11 @@ public final class AppService {
     private final Installer installer;
     private final io.github.mcxz.app.logging.AppLogger logger;
     private final Runnable extraCacheInvalidator;
+    private final Map<PlatformId, ResourcePlatform> resourcePlatforms;
+    private final DependencyResolver dependencyResolver;
+    private final ResourceInstaller resourceInstaller;
+    private final ModpackInstaller modpackInstaller;
+    private final DownloadEngine downloadEngine;
 
     public AppService(
             MetadataService metadata,
@@ -61,12 +84,33 @@ public final class AppService {
             Installer installer,
             io.github.mcxz.app.logging.AppLogger logger,
             Runnable extraCacheInvalidator) {
+        this(metadata, loaders, planner, installer, logger, extraCacheInvalidator,
+                Map.of(), new DependencyResolver(), null, null, null);
+    }
+
+    public AppService(
+            MetadataService metadata,
+            LoaderRegistry loaders,
+            InstallPlanner planner,
+            Installer installer,
+            io.github.mcxz.app.logging.AppLogger logger,
+            Runnable extraCacheInvalidator,
+            Map<PlatformId, ResourcePlatform> resourcePlatforms,
+            DependencyResolver dependencyResolver,
+            ResourceInstaller resourceInstaller,
+            ModpackInstaller modpackInstaller,
+            DownloadEngine downloadEngine) {
         this.metadata = Objects.requireNonNull(metadata, "metadata");
         this.loaders = Objects.requireNonNull(loaders, "loaders");
         this.planner = Objects.requireNonNull(planner, "planner");
         this.installer = Objects.requireNonNull(installer, "installer");
         this.logger = Objects.requireNonNull(logger, "logger");
         this.extraCacheInvalidator = extraCacheInvalidator == null ? () -> { } : extraCacheInvalidator;
+        this.resourcePlatforms = resourcePlatforms == null ? Map.of() : Map.copyOf(resourcePlatforms);
+        this.dependencyResolver = dependencyResolver == null ? new DependencyResolver() : dependencyResolver;
+        this.resourceInstaller = resourceInstaller;
+        this.modpackInstaller = modpackInstaller;
+        this.downloadEngine = downloadEngine;
     }
 
     /**
@@ -354,6 +398,206 @@ public final class AppService {
             throw new AppServiceException(
                     io.github.mcxz.app.filesystem.StagingArea.ioError("err.io.deleteVersion", versionId, e));
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Community resources (Modrinth / CurseForge) & Modpacks
+    // ------------------------------------------------------------------
+
+    public boolean isResourcePlatformAvailable(PlatformId id) {
+        ResourcePlatform platform = resourcePlatforms.get(id);
+        return platform != null && platform.isAvailable();
+    }
+
+    public String resourcePlatformUnavailableReasonKey(PlatformId id) {
+        ResourcePlatform platform = resourcePlatforms.get(id);
+        if (platform == null) {
+            return "resource.curseforge.unavailable";
+        }
+        return platform.unavailableReasonKey();
+    }
+
+    public ResourcePlatform.SearchResult searchResources(
+            PlatformId platformId, ResourcePlatform.SearchQuery query) throws AppServiceException {
+        ResourcePlatform platform = requirePlatform(platformId);
+        try {
+            return platform.search(query);
+        } catch (ResourcePlatform.PlatformException e) {
+            throw new AppServiceException(e.error());
+        }
+    }
+
+    public List<ResourceVersion> listResourceVersions(
+            PlatformId platformId, String projectId, String minecraftVersion, LoaderId loader)
+            throws AppServiceException {
+        ResourcePlatform platform = requirePlatform(platformId);
+        try {
+            return platform.listVersions(projectId, minecraftVersion, loader);
+        } catch (ResourcePlatform.PlatformException e) {
+            throw new AppServiceException(e.error());
+        }
+    }
+
+    public DependencyResolver.ResolutionResult resolveResourceDependencies(
+            PlatformId platformId,
+            ResourceVersion version,
+            String minecraftVersion,
+            LoaderId loader) throws AppServiceException {
+        ResourcePlatform platform = requirePlatform(platformId);
+        return dependencyResolver.resolve(platform, version, minecraftVersion, loader);
+    }
+
+    public ResourceInstaller.Outcome installResources(
+            Path gameDirectory,
+            InstalledVersion targetVersion,
+            ResourceType type,
+            List<ResourceVersion.FileEntry> files,
+            Consumer<InstallProgress> progress,
+            AtomicBoolean cancelled) {
+        if (resourceInstaller == null) {
+            return ResourceInstaller.Outcome.failure(
+                    gameDirectory,
+                    new AppError(ErrorType.INTERNAL_ERROR, "err.internal", "ResourceInstaller not wired"),
+                    List.of());
+        }
+        return resourceInstaller.install(gameDirectory, targetVersion, type, files, progress, cancelled);
+    }
+
+    public ModpackManifest inspectModpack(Path archiveFile) throws AppServiceException {
+        try {
+            return ModpackParser.inspect(archiveFile);
+        } catch (ModpackParser.ModpackException e) {
+            throw new AppServiceException(e.error());
+        }
+    }
+
+    public ModpackInstaller.Outcome installLocalModpack(
+            Path gameDirectory,
+            Path archiveFile,
+            String customVersionId,
+            boolean preferMirror,
+            Consumer<InstallProgress> progress,
+            AtomicBoolean cancelled) {
+        if (modpackInstaller == null) {
+            return ModpackInstaller.Outcome.failure(
+                    "", gameDirectory, 0, 0, List.of(),
+                    new AppError(ErrorType.INTERNAL_ERROR, "err.internal", "ModpackInstaller not wired"));
+        }
+        return modpackInstaller.install(
+                gameDirectory,
+                archiveFile,
+                customVersionId,
+                preferMirror,
+                (dir, mcVersion, loader, loaderVer, verId, mirror, sink, cancel) -> {
+                    try {
+                        InstallPlanner.Planned planned = plan(
+                                dir,
+                                mcVersion,
+                                loader,
+                                loaderVer,
+                                mirror,
+                                new LoaderOptions(false, true, verId));
+                        return install(planned.plan(), sink, cancel);
+                    } catch (AppServiceException e) {
+                        return new Installer.Outcome(false, dir, List.of(), e.error(), 0);
+                    }
+                },
+                progress,
+                cancelled);
+    }
+
+    /**
+     * Downloads an online modpack archive (e.g. from Modrinth) into a temporary
+     * directory, installs it via {@link #installLocalModpack}, and cleans up the archive.
+     */
+    public ModpackInstaller.Outcome installOnlineModpack(
+            Path gameDirectory,
+            ResourceVersion modpackVersion,
+            String customVersionId,
+            boolean preferMirror,
+            Consumer<InstallProgress> progress,
+            AtomicBoolean cancelled) {
+        if (modpackInstaller == null || downloadEngine == null) {
+            return ModpackInstaller.Outcome.failure(
+                    "", gameDirectory, 0, 0, List.of(),
+                    new AppError(ErrorType.INTERNAL_ERROR, "err.internal", "ModpackInstaller not wired"));
+        }
+        Optional<ResourceVersion.FileEntry> primaryOpt = modpackVersion.primaryFile();
+        if (primaryOpt.isEmpty() || !primaryOpt.get().hasDirectDownload()) {
+            return ModpackInstaller.Outcome.failure(
+                    "", gameDirectory, 0, 0, List.of(),
+                    new AppError(ErrorType.NOT_FOUND, "err.resource.noFiles",
+                            "modpack version has no direct download file"));
+        }
+        ResourceVersion.FileEntry archiveEntry = primaryOpt.get();
+        String safeArchiveName = archiveEntry.fileName().replaceAll("[^A-Za-z0-9._-]", "_");
+        if (safeArchiveName.isBlank()) {
+            safeArchiveName = "modpack.mrpack";
+        }
+
+        Path tempRoot = null;
+        StagingArea staging = null;
+        try {
+            tempRoot = Files.createTempDirectory("mcxz-modpack-");
+            GameDirectory tempGd = GameDirectory.open(tempRoot);
+            staging = StagingArea.create(tempRoot);
+            ManagedFile archiveFile = new ManagedFile(
+                    safeArchiveName, archiveEntry.integrity(), archiveEntry.downloadUrl(), false);
+            if (progress != null) {
+                progress.accept(InstallProgress.idle()
+                        .withPhase(InstallProgress.Phase.DOWNLOADING)
+                        .withCurrentStep(Messages.get("step.modpack.downloadArchive", archiveEntry.fileName())));
+            }
+            DownloadEngine.BatchResult batch = downloadEngine.downloadAll(
+                    List.of(archiveFile), tempGd, staging, null, cancelled);
+            staging.cleanup();
+            staging = null;
+
+            if (cancelled.get()) {
+                return ModpackInstaller.Outcome.failure(
+                        "", gameDirectory, 0, 0, List.of(),
+                        new AppError(ErrorType.CANCELLED, "err.install.cancelled", "cancelled"));
+            }
+            if (!batch.ok()) {
+                AppError err = batch.failures().values().iterator().next();
+                return ModpackInstaller.Outcome.failure("", gameDirectory, 0, 0, List.of(), err);
+            }
+            Path downloadedArchive = tempRoot.resolve(safeArchiveName);
+            return installLocalModpack(
+                    gameDirectory, downloadedArchive, customVersionId, preferMirror, progress, cancelled);
+        } catch (IOException e) {
+            return ModpackInstaller.Outcome.failure(
+                    "", gameDirectory, 0, 0, List.of(),
+                    StagingArea.ioError("err.io.createTempDirectory", e));
+        } finally {
+            if (staging != null) {
+                staging.cleanup();
+            }
+            if (tempRoot != null) {
+                try (var walk = Files.walk(tempRoot)) {
+                    walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (IOException ignored) {
+                            // Best-effort temp cleanup.
+                        }
+                    });
+                } catch (IOException ignored) {
+                    // Best-effort temp cleanup.
+                }
+            }
+        }
+    }
+
+    private ResourcePlatform requirePlatform(PlatformId platformId) throws AppServiceException {
+        ResourcePlatform platform = resourcePlatforms.get(platformId);
+        if (platform == null) {
+            throw new AppServiceException(new AppError(
+                    ErrorType.NOT_FOUND,
+                    "resource.curseforge.unavailable",
+                    "platform not registered: " + platformId));
+        }
+        return platform;
     }
 
     /** Which loaders this build can offer. */

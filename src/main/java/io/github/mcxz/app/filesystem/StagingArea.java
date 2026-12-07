@@ -176,12 +176,28 @@ public final class StagingArea {
         return expectedSha256.equalsIgnoreCase(sha256(file));
     }
 
+    /**
+     * Verifies {@code file} against the expected SHA-512.
+     *
+     * @return {@code true} only when a hash was published and matched
+     */
+    public static boolean verifySha512(Path file, String expectedSha512) throws IOException {
+        if (expectedSha512 == null || expectedSha512.isBlank()) {
+            return false;
+        }
+        return expectedSha512.equalsIgnoreCase(sha512(file));
+    }
+
     public static String sha1(Path file) throws IOException {
         return hexDigest(file, "SHA-1");
     }
 
     public static String sha256(Path file) throws IOException {
         return hexDigest(file, "SHA-256");
+    }
+
+    public static String sha512(Path file) throws IOException {
+        return hexDigest(file, "SHA-512");
     }
 
     private static String hexDigest(Path file, String algorithm) throws IOException {

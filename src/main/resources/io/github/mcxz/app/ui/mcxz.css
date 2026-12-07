@@ -830,3 +830,136 @@
     -fx-background-color: #475569;
 }
 
+/* --- Mode navigation bar, dropzone & resource browser ------------------- */
+
+.mode-bar {
+    -fx-background-color: #ffffff;
+    -fx-border-color: transparent transparent #e2e8f0 transparent;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 6 16 6 16;
+}
+
+.mode-tab {
+    -fx-background-color: transparent;
+    -fx-text-fill: #475569;
+    -fx-border-color: transparent;
+    -fx-background-radius: 8;
+    -fx-padding: 6 14 6 14;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+}
+
+.mode-tab:hover {
+    -fx-background-color: #f1f5f9;
+    -fx-text-fill: #0f172a;
+}
+
+.mode-tab:selected,
+.mode-tab:selected:hover {
+    -fx-background-color: #dcfce7;
+    -fx-text-fill: #15803d;
+}
+
+.drop-zone {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: #cbd5e1;
+    -fx-border-style: dashed;
+    -fx-border-width: 1.5;
+    -fx-border-radius: 10;
+    -fx-background-radius: 10;
+    -fx-padding: 18 16 18 16;
+}
+
+.drop-zone-active {
+    -fx-background-color: #f0fdf4;
+    -fx-border-color: #16a34a;
+}
+
+.resource-icon-box {
+    -fx-background-color: #e2e8f0;
+    -fx-background-radius: 8;
+    -fx-min-width: 44;
+    -fx-min-height: 44;
+    -fx-max-width: 44;
+    -fx-max-height: 44;
+    -fx-alignment: center;
+}
+
+.resource-icon-initial {
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #334155;
+}
+
+.resource-title {
+    -fx-font-size: 13.5px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #0f172a;
+}
+
+.resource-desc {
+    -fx-font-size: 12px;
+    -fx-text-fill: #475569;
+}
+
+.placeholder-card {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: #e2e8f0;
+    -fx-border-radius: 10;
+    -fx-background-radius: 10;
+    -fx-padding: 28 24 28 24;
+}
+
+.dark .mode-bar {
+    -fx-background-color: #0f172a;
+    -fx-border-color: transparent transparent #1f2937 transparent;
+}
+
+.dark .mode-tab {
+    -fx-text-fill: #94a3b8;
+}
+
+.dark .mode-tab:hover {
+    -fx-background-color: #1e293b;
+    -fx-text-fill: #f8fafc;
+}
+
+.dark .mode-tab:selected,
+.dark .mode-tab:selected:hover {
+    -fx-background-color: #14532d;
+    -fx-text-fill: #bbf7d0;
+}
+
+.dark .drop-zone {
+    -fx-background-color: #0f172a;
+    -fx-border-color: #334155;
+}
+
+.dark .drop-zone-active {
+    -fx-background-color: #052e16;
+    -fx-border-color: #22c55e;
+}
+
+.dark .resource-icon-box {
+    -fx-background-color: #1e293b;
+}
+
+.dark .resource-icon-initial {
+    -fx-text-fill: #cbd5e1;
+}
+
+.dark .resource-title {
+    -fx-text-fill: #f8fafc;
+}
+
+.dark .resource-desc {
+    -fx-text-fill: #94a3b8;
+}
+
+.dark .placeholder-card {
+    -fx-background-color: #0f172a;
+    -fx-border-color: #1e293b;
+}
+
+

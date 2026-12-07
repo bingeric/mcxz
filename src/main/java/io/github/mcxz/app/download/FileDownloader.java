@@ -272,6 +272,15 @@ public final class FileDownloader {
                             "expected " + integrity.sha256() + " got " + actual));
                 }
             }
+            if (!integrity.sha512().isEmpty()) {
+                String actual = StagingArea.sha512(file);
+                if (!actual.equalsIgnoreCase(integrity.sha512())) {
+                    return Optional.of(new AppError(
+                            ErrorType.CHECKSUM_MISMATCH,
+                            "err.download.sha512Mismatch",
+                            "expected " + integrity.sha512() + " got " + actual));
+                }
+            }
             return Optional.empty();
         } catch (IOException e) {
             return Optional.of(StagingArea.ioError("err.io.verify", e));
@@ -333,11 +342,11 @@ public final class FileDownloader {
             return error == null;
         }
 
-        static Outcome success(Path file, long bytes, boolean hashVerified) {
+        public static Outcome success(Path file, long bytes, boolean hashVerified) {
             return new Outcome(file, bytes, hashVerified, null);
         }
 
-        static Outcome failed(AppError error) {
+        public static Outcome failed(AppError error) {
             return new Outcome(null, 0, false, error);
         }
     }

@@ -234,7 +234,7 @@ public record InstallProgress(
      * nothing to the denominator; that keeps the fraction monotone instead of
      * letting it jump backwards when a size-unknown file finishes.
      */
-    InstallProgress withTasks(Collection<DownloadTask> tasks) {
+    public InstallProgress withTasks(Collection<DownloadTask> tasks) {
         long done = 0;
         long total = 0;
         int finished = 0;

@@ -100,7 +100,13 @@ import javafx.util.StringConverter;
  * <p>All network and file-system work runs on {@link #worker}; the FX
  * application thread only updates controls and reads user selections.
  */
-public final class MainController {
+public final class MainController implements MainHost {
+
+    private enum AppMode {
+        GAME,
+        MODPACK,
+        RESOURCES
+    }
 
     private static final String AUTO_LANGUAGE_TAG = "auto";
     private static final String INSTALLED_TAB_TAG = "INSTALLED";
@@ -131,6 +137,17 @@ public final class MainController {
 
     private final BorderPane root = new BorderPane();
     private final LogWindow logWindow = new LogWindow();
+    private final IconCache iconCache = new IconCache();
+
+    // Top mode navigation
+    private final ToggleGroup modeGroup = new ToggleGroup();
+    private final ToggleButton gameModeTab = new ToggleButton();
+    private final ToggleButton modpackModeTab = new ToggleButton();
+    private final ToggleButton resourcesModeTab = new ToggleButton();
+    private AppMode activeMode = AppMode.GAME;
+    private javafx.scene.Node gameModeContent;
+    private ModpackPane modpackPane;
+    private ResourceBrowserPane resourceBrowserPane;
 
     // Header & menus
     private final Menu viewMenu = new Menu();
@@ -260,6 +277,7 @@ public final class MainController {
             config.save();
         }
         worker.shutdownNow();
+        iconCache.shutdown();
         logWindow.close();
     }
 
@@ -272,7 +290,8 @@ public final class MainController {
 
         MenuBar menuBar = buildMenuBar();
         VBox header = buildHeader();
-        root.setTop(new VBox(menuBar, header));
+        HBox modeBar = buildModeBar();
+        root.setTop(new VBox(menuBar, header, modeBar));
 
         VBox directoryCard = buildDirectoryCard();
         VBox versionCard = buildVersionCard();
@@ -308,9 +327,21 @@ public final class MainController {
         columns.getRowConstraints().add(mainRow);
         columns.add(versionCard, 0, 0);
         columns.add(rightScroll, 1, 0);
-        VBox.setVgrow(columns, Priority.ALWAYS);
 
-        VBox body = new VBox(12, directoryCard, columns);
+        this.gameModeContent = columns;
+        this.modpackPane = new ModpackPane(this);
+        this.resourceBrowserPane = new ResourceBrowserPane(this);
+        modpackPane.root().setVisible(false);
+        modpackPane.root().setManaged(false);
+        resourceBrowserPane.root().setVisible(false);
+        resourceBrowserPane.root().setManaged(false);
+
+        StackPane modeStack = new StackPane(gameModeContent, modpackPane.root(), resourceBrowserPane.root());
+        modeStack.setMinWidth(0);
+        modeStack.setMinHeight(0);
+        VBox.setVgrow(modeStack, Priority.ALWAYS);
+
+        VBox body = new VBox(12, directoryCard, modeStack);
         body.setPadding(new Insets(12, 16, 12, 16));
         body.setMinWidth(0);
         body.setMinHeight(0);
@@ -318,6 +349,62 @@ public final class MainController {
         root.setCenter(body);
 
         root.setBottom(buildFooter());
+    }
+
+    private HBox buildModeBar() {
+        configureModeTab(gameModeTab, AppMode.GAME);
+        configureModeTab(modpackModeTab, AppMode.MODPACK);
+        configureModeTab(resourcesModeTab, AppMode.RESOURCES);
+        gameModeTab.setSelected(true);
+
+        modeGroup.selectedToggleProperty().addListener((obs, oldT, newT) -> {
+            if (newT == null) {
+                if (oldT != null) {
+                    oldT.setSelected(true);
+                }
+                return;
+            }
+            switchMode((AppMode) newT.getUserData());
+        });
+
+        HBox bar = new HBox(6, gameModeTab, modpackModeTab, resourcesModeTab);
+        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.getStyleClass().add("mode-bar");
+        return bar;
+    }
+
+    private void configureModeTab(ToggleButton tab, AppMode mode) {
+        tab.getStyleClass().add("mode-tab");
+        tab.setMinWidth(Region.USE_PREF_SIZE);
+        tab.setToggleGroup(modeGroup);
+        tab.setUserData(mode);
+    }
+
+    private void switchMode(AppMode mode) {
+        activeMode = mode;
+        boolean isGame = mode == AppMode.GAME;
+        boolean isModpack = mode == AppMode.MODPACK;
+        boolean isResources = mode == AppMode.RESOURCES;
+
+        gameModeContent.setVisible(isGame);
+        gameModeContent.setManaged(isGame);
+        modpackPane.root().setVisible(isModpack);
+        modpackPane.root().setManaged(isModpack);
+        resourceBrowserPane.root().setVisible(isResources);
+        resourceBrowserPane.root().setManaged(isResources);
+
+        updateInstallButtonVisibility();
+        if (isModpack) {
+            modpackPane.onActivated();
+        } else if (isResources) {
+            resourceBrowserPane.onActivated();
+        }
+    }
+
+    private void updateInstallButtonVisibility() {
+        boolean show = activeMode == AppMode.GAME || activeRun.get();
+        installButton.setVisible(show);
+        installButton.setManaged(show);
     }
 
     private MenuBar buildMenuBar() {
@@ -956,10 +1043,7 @@ public final class MainController {
         }
     }
 
-    private Path resolvedGameDirectory() {
-        Path raw = pathOf(directoryField.getText());
-        return GameDirectory.resolveTargetRoot(raw, autoDotMinecraftBox.isSelected());
-    }
+
 
     private void updateDirectoryPreview() {
         Path resolved = resolvedGameDirectory();
@@ -979,7 +1063,7 @@ public final class MainController {
                 : Messages.get("app.label.installedVersions", count));
     }
 
-    private void refreshInstalledVersions() {
+    private void doRefreshInstalledVersions() {
         Path resolved = resolvedGameDirectory();
         long gen = installedScanGen.incrementAndGet();
         if (resolved == null) {
@@ -1018,6 +1102,12 @@ public final class MainController {
                 applyInstalledFilter();
                 versionList.refresh();
                 updateCustomVersionFeedback();
+                if (modpackPane != null) {
+                    modpackPane.refreshInstalledHints();
+                }
+                if (resourceBrowserPane != null) {
+                    resourceBrowserPane.refreshInstalledTargets();
+                }
             });
         });
     }
@@ -1106,6 +1196,9 @@ public final class MainController {
             }
             setStatusKey("status.fetchedVersions", versions.size());
             refreshButton.setDisable(activeRun.get());
+            if (resourceBrowserPane != null) {
+                resourceBrowserPane.refreshMinecraftVersionChoices();
+            }
         }, error -> {
             if (gen != versionLoadGen.get()) {
                 return;
@@ -1596,18 +1689,7 @@ public final class MainController {
         }
     }
 
-    private void postProgress(InstallProgress progress) {
-        pendingProgress.set(progress);
-        if (progressScheduled.compareAndSet(false, true)) {
-            Platform.runLater(() -> {
-                progressScheduled.set(false);
-                InstallProgress latest = pendingProgress.getAndSet(null);
-                if (latest != null && activeRun.get()) {
-                    paintProgress(latest);
-                }
-            });
-        }
-    }
+
 
     private void paintProgress(InstallProgress progress) {
         InstallProgress.Phase phase = progress.phase();
@@ -1661,6 +1743,16 @@ public final class MainController {
         concurrencyBox.setDisable(busy);
         companionApiBox.setDisable(busy);
         languageBox.setDisable(busy);
+        gameModeTab.setDisable(busy);
+        modpackModeTab.setDisable(busy);
+        resourcesModeTab.setDisable(busy);
+        if (modpackPane != null) {
+            modpackPane.setBusy(busy);
+        }
+        if (resourceBrowserPane != null) {
+            resourceBrowserPane.setBusy(busy);
+        }
+        updateInstallButtonVisibility();
         if (!busy) {
             updatePlanSummary();
         }
@@ -1677,11 +1769,15 @@ public final class MainController {
             installButton.setText(Messages.get("app.button.install"));
             updatePlanSummary();
         }
+        updateInstallButtonVisibility();
     }
 
     private void retranslate() {
         titleLabel.setText(Messages.get("app.title"));
         subtitleLabel.setText(Messages.get("app.subtitle"));
+        gameModeTab.setText(Messages.get("app.mode.game"));
+        modpackModeTab.setText(Messages.get("app.mode.modpack"));
+        resourcesModeTab.setText(Messages.get("app.mode.resources"));
         languageCaption.setText(Messages.get("app.label.language"));
         sourceModeLabel.setText(Messages.get("app.label.source"));
         concurrencyLabel.setText(Messages.get("app.label.concurrency"));
@@ -1751,6 +1847,12 @@ public final class MainController {
         updateDirectoryPreview();
         updatePlanSummary();
         updateStageTitle();
+        if (modpackPane != null) {
+            modpackPane.retranslate();
+        }
+        if (resourceBrowserPane != null) {
+            resourceBrowserPane.retranslate();
+        }
     }
 
     private String formatConcurrency(Integer threads) {
@@ -1803,9 +1905,7 @@ public final class MainController {
         }
     }
 
-    private Window ownerWindow() {
-        return root.getScene() == null ? null : root.getScene().getWindow();
-    }
+
 
     private String languageLabel(String tag) {
         if (AUTO_LANGUAGE_TAG.equals(tag)) {
@@ -1814,11 +1914,7 @@ public final class MainController {
         return Messages.displayName(Messages.fromTag(tag));
     }
 
-    private void setStatusKey(String key, Object... args) {
-        statusTextKey = key;
-        statusTextArgs = args;
-        statusLabel.setText(Messages.get(key, args));
-    }
+
 
     private void logThroughLogger(String messageKey, Object... args) {
         context.logger().info(Messages.english(messageKey, args));
@@ -1886,5 +1982,117 @@ public final class MainController {
         ScrollPane pane = new ScrollPane(content);
         pane.setFitToWidth(true);
         return pane;
+    }
+
+    // ------------------------------------------------------------------
+    // MainHost implementation shared with ModpackPane & ResourceBrowserPane
+    // ------------------------------------------------------------------
+
+    @Override
+    public AppService service() {
+        return service;
+    }
+
+    @Override
+    public ExecutorService worker() {
+        return worker;
+    }
+
+    @Override
+    public IconCache iconCache() {
+        return iconCache;
+    }
+
+    @Override
+    public Window ownerWindow() {
+        return root.getScene() == null ? null : root.getScene().getWindow();
+    }
+
+    @Override
+    public Path resolvedGameDirectory() {
+        Path raw = pathOf(directoryField.getText());
+        return GameDirectory.resolveTargetRoot(raw, autoDotMinecraftBox.isSelected());
+    }
+
+    @Override
+    public boolean preferMirror() {
+        return sourceModeBox.getValue() == null || sourceModeBox.getValue().prefersMirrorMetadata();
+    }
+
+    @Override
+    public List<InstalledVersion> installedVersions() {
+        return allInstalledVersions;
+    }
+
+    @Override
+    public Set<String> installedVersionIds() {
+        return installedVersions;
+    }
+
+    @Override
+    public List<MinecraftVersion> minecraftVersions() {
+        return List.copyOf(allVersions);
+    }
+
+    @Override
+    public boolean isBusy() {
+        return activeRun.get();
+    }
+
+    @Override
+    public AtomicBoolean cancelFlag() {
+        return cancelRequested;
+    }
+
+    @Override
+    public boolean beginLongTask(String initialStatusKey, Object... args) {
+        if (activeRun.get()) {
+            return false;
+        }
+        flushDirectoryChange();
+        cancelRequested.set(false);
+        pendingProgress.set(null);
+        setBusy(true);
+        configureInstallButtonAsCancel(true);
+        progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+        stepLabel.setText("");
+        setStatusKey(initialStatusKey, args);
+        return true;
+    }
+
+    @Override
+    public void endLongTask(boolean succeeded, String statusKey, Object... args) {
+        pendingProgress.set(null);
+        setBusy(false);
+        configureInstallButtonAsCancel(false);
+        progressBar.setProgress(succeeded ? 1.0 : 0.0);
+        stepLabel.setText("");
+        setStatusKey(statusKey, args);
+    }
+
+    @Override
+    public void postProgress(InstallProgress progress) {
+        pendingProgress.set(progress);
+        if (progressScheduled.compareAndSet(false, true)) {
+            Platform.runLater(() -> {
+                progressScheduled.set(false);
+                InstallProgress latest = pendingProgress.getAndSet(null);
+                if (latest != null && activeRun.get()) {
+                    paintProgress(latest);
+                }
+            });
+        }
+    }
+
+    @Override
+    public void setStatusKey(String key, Object... args) {
+        statusTextKey = key;
+        statusTextArgs = args;
+        statusLabel.setText(Messages.get(key, args));
+    }
+
+    @Override
+    public void refreshInstalledVersions() {
+        doRefreshInstalledVersions();
     }
 }

@@ -15,12 +15,21 @@ import io.github.mcxz.app.loader.vanilla.VanillaLoaderProvider;
 import io.github.mcxz.app.logging.AppLogger;
 import io.github.mcxz.app.logging.RedactingLogger;
 import io.github.mcxz.app.metadata.MetadataService;
+import io.github.mcxz.app.modpack.ModpackInstaller;
+import io.github.mcxz.app.resource.CurseForgePlatform;
+import io.github.mcxz.app.resource.DependencyResolver;
+import io.github.mcxz.app.resource.ModrinthPlatform;
+import io.github.mcxz.app.resource.PlatformId;
+import io.github.mcxz.app.resource.ResourceInstaller;
+import io.github.mcxz.app.resource.ResourcePlatform;
 import io.github.mcxz.app.runtime.ProcessRunner;
 import io.github.mcxz.app.source.DefaultSourceResolver;
 import io.github.mcxz.app.source.SourceResolver;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Wires the layers together.
@@ -150,8 +159,31 @@ public final class AppContext {
         ProcessRunner processRunner = new ProcessRunner(logger);
         Installer installer = new Installer(engine, processRunner, logger);
 
+        Map<PlatformId, ResourcePlatform> platforms = new EnumMap<>(PlatformId.class);
+        ModrinthPlatform modrinth = new ModrinthPlatform(fetcher, logger);
+        CurseForgePlatform curseForge = new CurseForgePlatform();
+        platforms.put(PlatformId.MODRINTH, modrinth);
+        platforms.put(PlatformId.CURSEFORGE, curseForge);
+
+        DependencyResolver dependencyResolver = new DependencyResolver();
+        ResourceInstaller resourceInstaller = new ResourceInstaller(engine, logger);
+        ModpackInstaller modpackInstaller = new ModpackInstaller(engine, logger);
+
         AppService service = new AppService(
-                metadata, loaders, planner, installer, logger, metadataFetcher::invalidate);
+                metadata,
+                loaders,
+                planner,
+                installer,
+                logger,
+                () -> {
+                    metadataFetcher.invalidate();
+                    platforms.values().forEach(ResourcePlatform::invalidateCache);
+                },
+                platforms,
+                dependencyResolver,
+                resourceInstaller,
+                modpackInstaller,
+                engine);
         logger.info("MCXZ starting, download source mode: " + mode.name());
         return new AppContext(logger, resolver, metadata, loaders, engine, service);
     }

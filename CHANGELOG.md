@@ -21,6 +21,11 @@
   - 版本列表新增**“已安装”蓝色徽章**、版本数量统计、搜索一键清空按钮，以及按比例缩放的 50/50 响应式双栏布局。
   - 新增**安装概览卡**（实时展示目标版本、目录、隔离状态与下载源说明）与**双行底部进度区**。
   - 独立日志窗口新增工具栏：**复制全部**、**打开日志目录**、**清空视图**、**自动滚动**开关；主窗口同步提供快捷日志按钮与应用图标。
+- **整合包安装与 Modrinth 社区资源浏览下载（[#modpack](src/main/java/io/github/mcxz/app/modpack/ModpackInstaller.java), [#resource](src/main/java/io/github/mcxz/app/resource/ModrinthPlatform.java)）**
+  - 新增顶部三模式导航栏（`游戏安装 | 整合包 | 资源下载`），三视图共享顶部的 `.minecraft` 目录设置卡、并发/主题/语言控制以及底部进度条与实时测速/取消栏。
+  - **整合包安装**：支持本地选择与拖拽导入 **Modrinth (`.mrpack`)** 与 **CurseForge (`.zip`)** 整合包，以及 **Modrinth 在线搜索一键安装**；自动按“整合包名 + 版本号”生成合法可读版本名（可编辑）、安装基础 MC + 加载器独立隔离版本、过滤仅服务端文件、多候选源并发下载并校验 SHA-1/SHA-512、通过 `SafeZipExtractor`（防 Zip-Slip 与 Zip-Bomb）解压 `overrides/` 与 `client-overrides/`；单文件下载失败严格不报成功并保留已校验文件支持重试断点续传。
+  - **社区资源下载**：免 API Key 完整接入 Modrinth v2 API，支持浏览、搜索、筛选、分页下载**模组（Mods）**、**整合包（Modpacks）**、**光影（Shaders）**与**材质包（Resource Packs）**；支持选择目标已安装版本（自动联动 MC 版本与加载器筛选并落盘至对应隔离目录，尚无已安装版本时可落盘至 `.minecraft` 共享目录）；下载模组时自动递归解析必需依赖并在确认框默认勾选（支持取消勾选）；采用异步内存 LRU 缓存加载项目缩略图（超时 5s 自动降级首字母徽章）。
+  - **CurseForge 统一接口预留与手动下载指引**：通过 `ResourcePlatform` 抽象预留 `CurseForgePlatform`（首期提供清晰占位引导）；遇到禁止第三方直链或无 Key 的 CurseForge 整合包清单时，自动弹出手动下载清单并提供网页直达与目标目录一键打开。
 - **已安装版本管理与自定义版本命名（[#installed](src/main/java/io/github/mcxz/app/filesystem/InstalledVersion.java)）**
   - 左侧版本面板新增**“已安装”切换标签**：展示当前 `.minecraft` 下所有已安装版本的基础 MC 版本、加载器类型、隔离模式、模组数量与存档提示，支持一键打开版本目录、打开 `mods/` 目录，以及带存档警告确认的安全删除（同步清理 `launcher_profiles.json` 对应配置项，不伤及共享资源库）。
   - 修复原版列表“已安装”角标对独立加载器版本及自定义命名版本的识别，并支持多版本计数显示（如 `已安装 (2)`）。
@@ -46,7 +51,7 @@
 
 ### 重构与构建验证（Refactor & Verification）
 - 抽取 `ForgeInstallerSupport`、`JsonLoaderSupport`、`UiDialogs`、`VersionListCell`、`InstalledVersionCell`、`McxzApplication`，精简并统一各加载器、下载层与启动引导逻辑。
-- **构建与测试**：通过 `.\gradlew.bat check dist coreJar --offline --no-daemon`（`-Xlint:all -Werror` 零警告），共计 **41 个测试套件 / 443 个单元测试**全部通过（0 失败），产出 `dist/MCXZ.exe` 与 `dist/mcxz.jar`，并通过通用 JAR `--verify-runtime` 引导冒烟验证。
+- **构建与测试**：通过 `.\gradlew.bat check dist universalJar --offline --no-daemon`（`-Xlint:all -Werror` 零警告），共计 **47 个测试套件 / 457 个单元测试**全部通过（0 失败），产出精简 `dist/MCXZ.exe` 与单文件跨平台通用 `dist/mcxz.jar`，并通过 `--verify-runtime` 引导冒烟验证。
 
 ---
 
